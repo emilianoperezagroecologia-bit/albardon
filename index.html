@@ -1,0 +1,55 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#1b5e20">
+  <title>El Albardón</title>
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icons/icon-192.png">
+  <link rel="apple-touch-icon" href="icons/icon-192.png">
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+  <link rel="stylesheet" href="css/app.css">
+</head>
+<body>
+  <header class="barra">
+    <div class="marca">El Albardón</div>
+    <button id="btn-sync" class="chip" type="button" title="Sincronizar">…</button>
+    <button id="btn-menu" class="icono" type="button" aria-label="Menú">☰</button>
+  </header>
+
+  <div id="menu" class="menu" hidden>
+    <div id="menu-usuario" class="menu-item tenue"></div>
+    <button id="btn-salir" class="menu-item" type="button">Cerrar sesión</button>
+    <div id="menu-version" class="menu-item tenue"></div>
+  </div>
+
+  <main id="mapa" aria-label="Mapa de la chacra"></main>
+  <div id="donde" class="donde" hidden></div>
+
+  <section id="tarjeta" class="tarjeta" aria-live="polite"></section>
+
+  <!-- Cambio de parcela -->
+  <section id="panel-cambio" class="panel" hidden aria-modal="true" role="dialog" aria-labelledby="cp-titulo">
+    <div class="panel-cuerpo" id="cp-cuerpo"></div>
+  </section>
+
+  <!-- Ingreso -->
+  <section id="login" class="panel" hidden aria-modal="true" role="dialog" aria-labelledby="login-titulo">
+    <form class="panel-cuerpo login" id="form-login">
+      <h2 id="login-titulo">Ingresar</h2>
+      <p>Escribí tu código de acceso. Te lo da Emiliano.</p>
+      <input id="login-codigo" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="Código" required>
+      <p id="login-error" class="error" hidden></p>
+      <button class="boton principal" type="submit">Entrar</button>
+    </form>
+  </section>
+
+  <div id="toast" class="toast" hidden></div>
+
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <script src="js/config.js"></script>
+  <script src="js/capas.js"></script>
+  <script src="js/app.js"></script>
+</body>
+</html>
