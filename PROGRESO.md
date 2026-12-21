@@ -37,3 +37,9 @@
 ## Para revisar con Emiliano
 
 - (Resuelto 21/12: Emiliano volvió a tildar el paso 19, Lote 5.2.)
+
+## A futuro
+
+- Usarla con varios productores (asesoramiento privado): pasar a **una sola app para varios campos**
+  (cada código de acceso lleva a su campo y su planilla; polígonos del mapa leídos de la planilla).
+  Se retoma cuando haya un campo concreto para sumar.
