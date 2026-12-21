@@ -40,6 +40,14 @@ function toast(msg, ms = 3500) {
 }
 
 // ---------- Estado ----------
+// Si se pasa de modo prueba a planilla real (o al revés), lo guardado no sirve: se descarta
+(function separarModos() {
+  const modo = CONFIG.API_URL ? 'real:' + CONFIG.API_URL : 'prueba';
+  if (leerLS('alb.modo', null) !== modo) {
+    Object.values(LS).forEach(k => { try { localStorage.removeItem(k); } catch (e) { /* sin almacenamiento */ } });
+    guardarLS('alb.modo', modo);
+  }
+})();
 const S = {
   snap: leerLS(LS.snap, null),   // copia local de la planilla
   pend: leerLS(LS.pend, []),     // cambios cargados que faltan enviar
