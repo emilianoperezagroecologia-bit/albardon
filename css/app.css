@@ -1,6 +1,10 @@
 :root {
-  --verde: #1b5e20;
-  --verde-claro: #2e7d32;
+  /* Colores de la Provincia de Buenos Aires (degradado institucional) */
+  --pba-magenta: #e81f76;
+  --pba-azul: #417099;
+  --pba-celeste: #00aec3;
+  --marca: var(--pba-azul);
+  --ok: #2e7d32;
   --rojo: #d32f2f;
   --amarillo: #fdd835;
   --celeste: #4fc3f7;
@@ -20,11 +24,13 @@
     --fondo: #1f211e;
     --fondo-2: #2a2c28;
     --borde: #3b3d38;
+    --ok: #81c784;
     color-scheme: dark;
   }
 }
 :root[data-theme="dark"] {
   --texto: #ecece8; --tenue: #a9aaa3; --fondo: #1f211e; --fondo-2: #2a2c28; --borde: #3b3d38;
+  --ok: #81c784;
   color-scheme: dark;
 }
 
@@ -44,17 +50,19 @@ button { font: inherit; color: inherit; }
   position: fixed; inset: 0 0 auto 0; z-index: 1000;
   display: flex; align-items: center; gap: 8px;
   padding: calc(8px + env(safe-area-inset-top)) 12px 8px 16px;
-  background: var(--verde); color: #fff;
+  background: linear-gradient(90deg, var(--pba-magenta) 0%, var(--pba-azul) 55%, var(--pba-celeste) 100%);
+  color: #fff;
 }
 .marca { font-weight: 700; font-size: 18px; flex: 1; }
 .chip {
-  border: 1px solid rgba(255,255,255,.45); background: rgba(255,255,255,.12);
+  border: 1px solid rgba(255,255,255,.55); background: rgba(0,0,0,.24);
   color: #fff; border-radius: 999px; padding: 6px 12px; font-size: 14px; cursor: pointer;
   max-width: 55vw; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
 .chip.pendiente { background: #f9a825; border-color: #f9a825; color: #1d1d1b; }
 .chip.error { background: #ffe0b2; border-color: #ffe0b2; color: #3e2723; }
-.icono { background: none; border: 0; color: #fff; font-size: 22px; padding: 4px 8px; cursor: pointer; }
+.icono { background: none; border: 0; color: #fff; font-size: 22px; padding: 4px 8px; cursor: pointer; text-shadow: 0 0 4px rgba(0,0,0,.45); }
+.marca { text-shadow: 0 1px 3px rgba(0,0,0,.3); }
 
 .menu {
   position: fixed; top: calc(56px + env(safe-area-inset-top)); right: 12px; z-index: 1100;
@@ -109,7 +117,7 @@ button.menu-item { cursor: pointer; }
   min-height: 48px; padding: 10px 16px; border-radius: 10px; border: 1px solid var(--borde);
   background: var(--fondo-2); cursor: pointer; font-weight: 600;
 }
-.boton.principal { background: var(--verde-claro); border-color: var(--verde-claro); color: #fff; }
+.boton.principal { background: var(--marca); border-color: var(--marca); color: #fff; }
 .boton.ancho { width: 100%; margin-top: 10px; }
 .boton:disabled { opacity: .5; cursor: not-allowed; }
 .fila-botones { display: flex; gap: 8px; margin-top: 12px; }
@@ -134,19 +142,19 @@ button.menu-item { cursor: pointer; }
 .panel textarea { min-height: 84px; resize: vertical; }
 .caja { background: var(--fondo-2); border-radius: 10px; padding: 10px 12px; }
 .nota { font-size: 14px; color: var(--tenue); margin: 6px 0 0; }
-.nota.ok { color: var(--verde-claro); font-weight: 600; }
+.nota.ok { color: var(--ok); font-weight: 600; }
 .nota.desvio { color: #b26a00; font-weight: 600; }
 .opciones { display: flex; gap: 8px; flex-wrap: wrap; }
 .opciones button {
   flex: 1; min-width: 120px; min-height: 46px; border-radius: 10px; border: 1px solid var(--borde);
   background: var(--fondo-2); cursor: pointer; font-weight: 600;
 }
-.opciones button[aria-pressed="true"] { background: var(--verde-claro); border-color: var(--verde-claro); color: #fff; }
+.opciones button[aria-pressed="true"] { background: var(--marca); border-color: var(--marca); color: #fff; }
 .con-mic { position: relative; }
 .con-mic textarea { padding-right: 56px; }
 .mic {
   position: absolute; right: 6px; top: 6px; width: 44px; height: 44px; border-radius: 50%;
-  border: 0; background: var(--verde-claro); color: #fff; font-size: 20px; cursor: pointer;
+  border: 0; background: var(--marca); color: #fff; font-size: 20px; cursor: pointer;
 }
 .mic.grabando { background: var(--rojo); animation: latido 1s infinite; }
 @keyframes latido { 50% { transform: scale(1.08); } }
