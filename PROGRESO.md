@@ -36,5 +36,4 @@
 
 ## Para revisar con Emiliano
 
-- En la descarga de la planilla del 21/12 (tarde), el **paso 19 del plan (Lote 5.2) figura sin tildar**;
-  a la mañana estaba tildado. Si quedó así, el plan cree que el 5.2 está pendiente.
+- (Resuelto 21/12: Emiliano volvió a tildar el paso 19, Lote 5.2.)
