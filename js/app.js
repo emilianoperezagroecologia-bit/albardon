@@ -1,0 +1,656 @@
+'use strict';
+/* App El Albardón — módulo 1: mapa del rodeo y cambio de parcela.
+   Datos: Hoja de Google "Albardon_Produccion" a través de Apps Script (apps-script/Code.gs).
+   Sin señal: todo se guarda en el celular y se envía al sincronizar. */
+
+// ---------- Utilidades ----------
+const $ = sel => document.querySelector(sel);
+const LS = { snap: 'alb.snap', pend: 'alb.pend', conf: 'alb.conf', user: 'alb.user', sync: 'alb.sync' };
+
+function leerLS(k, def) {
+  try { const v = localStorage.getItem(k); return v ? JSON.parse(v) : def; } catch (e) { return def; }
+}
+function guardarLS(k, v) {
+  try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) { console.warn('No se pudo guardar', k, e); }
+}
+// AppSheet guarda Sí/No como TRUE, Y, SI, 1…
+function si(v) { return v === true || v === 1 || /^(true|y|yes|si|sí|1)$/i.test(String(v ?? '').trim()); }
+function vacio(v) { return v === null || v === undefined || String(v).trim() === ''; }
+function hoyISO() {
+  const d = new Date();
+  return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+}
+function aUTC(iso) { const [y, m, d] = iso.split('-').map(Number); return Date.UTC(y, m - 1, d); }
+function dias(desde, hasta) { return Math.round((aUTC(hasta) - aUTC(desde)) / 86400000); }
+function sumarDias(iso, n) { return new Date(aUTC(iso) + n * 86400000).toISOString().slice(0, 10); }
+function fmt(iso) { if (!iso) return '—'; const [, m, d] = iso.split('-'); return `${d}/${m}`; }
+function fmtLargo(iso) { if (!iso) return '—'; const [y, m, d] = iso.split('-'); return `${d}/${m}/${y}`; }
+function plural(n, uno, varios) { return `${n} ${n === 1 ? uno : varios}`; }
+function nuevoId() {
+  const a = new Uint8Array(4); crypto.getRandomValues(a);
+  return Array.from(a, b => b.toString(16).padStart(2, '0')).join('');
+}
+function esc(s) {
+  return String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+}
+let toastTimer;
+function toast(msg, ms = 3500) {
+  const t = $('#toast'); t.textContent = msg; t.hidden = false;
+  clearTimeout(toastTimer); toastTimer = setTimeout(() => { t.hidden = true; }, ms);
+}
+
+// ---------- Estado ----------
+const S = {
+  snap: leerLS(LS.snap, null),   // copia local de la planilla
+  pend: leerLS(LS.pend, []),     // cambios cargados que faltan enviar
+  conf: leerLS(LS.conf, []),     // cambios rechazados por conflicto
+  user: leerLS(LS.user, null),   // { codigo, ID, Nombre }
+  ultimaSync: leerLS(LS.sync, null),
+  demo: !CONFIG.API_URL,
+  sincronizando: false,
+  errorSync: false,
+};
+function persistir() {
+  guardarLS(LS.snap, S.snap); guardarLS(LS.pend, S.pend); guardarLS(LS.conf, S.conf);
+  guardarLS(LS.user, S.user); guardarLS(LS.sync, S.ultimaSync);
+}
+
+// ---------- Modelo: lo que AppSheet calculaba con columnas virtuales ----------
+const MOTIVOS = ['Bebida rota', 'Falta de pasto', 'Anegamiento', 'Alambrado eléctrico', 'Sanidad del rodeo'];
+
+function modelo(snap) {
+  const T = snap.tablas;
+  const unidades = new Map(T.Unidades_Manejo.map(u => [u.ID, u]));
+  const porNombre = new Map(T.Unidades_Manejo.map(u => [u.Nombre, u]));
+  const rodeo = T.Rodeos.find(r => si(r.Activo)) || T.Rodeos[0];
+
+  const eventos = T.Pastoreo_Eventos
+    .filter(e => e.Rodeo === rodeo.ID && !vacio(e.Fecha_entrada))
+    .sort((a, b) => a.Fecha_entrada.localeCompare(b.Fecha_entrada));
+  const abiertos = eventos.filter(e => vacio(e.Fecha_salida));
+  const actual = abiertos[abiertos.length - 1] || null;
+
+  // Estado_pastoreo y Ultima_salida de cada unidad
+  const estado = new Map();
+  for (const e of T.Pastoreo_Eventos) {
+    if (vacio(e.Fecha_entrada)) continue;
+    const s = estado.get(e.Unidad_Manejo) || { ocupado: false, ultimaSalida: '', entrada: '' };
+    if (vacio(e.Fecha_salida)) { s.ocupado = true; s.entrada = e.Fecha_entrada; }
+    else if (e.Fecha_salida > s.ultimaSalida) s.ultimaSalida = e.Fecha_salida;
+    estado.set(e.Unidad_Manejo, s);
+  }
+
+  // Plan que se reproyecta solo desde la última salida real (doc. sección 5)
+  const plan = T.Pastoreo_Plan.find(p => p.Rodeo === rodeo.ID && /curso/i.test(p.Estado)) || null;
+  let pasos = [], arranque = null;
+  const proy = new Map();
+  if (plan) {
+    pasos = T.Pastoreo_Plan_Detalle.filter(d => d.Plan === plan.ID)
+      .sort((a, b) => Number(a.Orden) - Number(b.Orden));
+    const salidas = eventos.filter(e => !vacio(e.Fecha_salida)).map(e => e.Fecha_salida);
+    arranque = salidas.length ? salidas.reduce((a, b) => (a > b ? a : b)) : plan.Fecha_inicio;
+    let acum = 0;
+    for (const p of pasos) {
+      if (si(p.Ejecutado)) continue;
+      const d = Number(p.Dias_ocupacion_prev) || 0;
+      acum += d;
+      proy.set(p.ID, { entrada: sumarDias(arranque, acum - d), salida: sumarDias(arranque, acum) });
+    }
+  }
+  const pendientes = pasos.filter(p => !si(p.Ejecutado));
+
+  // Paso del plan que se cierra al salir del potrero actual: solo si es el que tocaba
+  const pasoActual = actual && pendientes[0] && pendientes[0].Unidad_Manejo === actual.Unidad_Manejo ? pendientes[0] : null;
+  const pasoSiguiente = pasoActual ? pendientes[1] || null : pendientes[0] || null;
+
+  return { unidades, porNombre, rodeo, eventos, abiertos, actual, estado, plan, pasos, pendientes, proy, arranque, pasoActual, pasoSiguiente };
+}
+
+function nombreUnidad(M, id) { const u = M.unidades.get(id); return u ? u.Nombre : id; }
+
+// ---------- Aplicar un cambio de parcela sobre la copia local ----------
+function aplicarLocal(snap, op) {
+  const T = snap.tablas;
+  if (T.Pastoreo_Eventos.some(e => e.ID === op.nuevo_evento.ID)) return; // ya aplicado
+  if (op.cerrar_evento) {
+    const ev = T.Pastoreo_Eventos.find(e => e.ID === op.cerrar_evento);
+    if (ev) ev.Fecha_salida = op.fecha;
+  }
+  if (op.paso_plan) {
+    const p = T.Pastoreo_Plan_Detalle.find(d => d.ID === op.paso_plan);
+    if (p) {
+      p.Ejecutado = true;
+      if (vacio(p.Fecha_entrada_prev) && op.entrada_cerrado) p.Fecha_entrada_prev = op.entrada_cerrado;
+      if (vacio(p.Fecha_salida_prev)) p.Fecha_salida_prev = op.fecha;
+    }
+  }
+  T.Pastoreo_Eventos.push(Object.assign({ Fecha_salida: '', Registrado_por: op.persona }, op.nuevo_evento));
+}
+
+// ---------- Mapa ----------
+let mapa, capaLotes, capaEnsayo, marcaYo, circuloYo, vigilancia = null, primerFix = true;
+const COLOR_ENSAYO = { T1: '#4c8dbf', T2: '#7fb069', TE: '#e8b04b', CAB: '#3c3c3c' };
+
+function iniciarMapa() {
+  mapa = L.map('mapa', { zoomControl: false, attributionControl: true });
+  L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', {
+    maxZoom: 20, maxNativeZoom: 18, crossOrigin: true,
+    attribution: 'Imagen © Esri, Maxar, Earthstar Geographics',
+  }).addTo(mapa);
+  capaLotes = L.layerGroup().addTo(mapa);
+  capaEnsayo = L.layerGroup();
+  for (const s of CAPAS.ensayo) {
+    L.polygon(s.coords, {
+      color: COLOR_ENSAYO[s.tipo], weight: 1, fillColor: COLOR_ENSAYO[s.tipo], fillOpacity: s.tipo === 'CAB' ? 0.45 : 0.6,
+    }).bindPopup(`<b>${esc(s.nombre)}</b><br>Ensayo 7.1 avena-vicia`).addTo(capaEnsayo);
+  }
+  capaEnsayo.addTo(mapa);
+  L.control.layers(null, { 'Ensayo 7.1': capaEnsayo }, { position: 'topright' }).addTo(mapa);
+
+  const BotonUbicacion = L.Control.extend({
+    options: { position: 'topleft' },
+    onAdd() {
+      const b = L.DomUtil.create('button', 'boton-mapa');
+      b.type = 'button'; b.id = 'btn-ubicacion'; b.title = 'Mi ubicación'; b.textContent = '◎';
+      L.DomEvent.disableClickPropagation(b);
+      L.DomEvent.on(b, 'click', activarUbicacion);
+      return b;
+    },
+  });
+  new BotonUbicacion().addTo(mapa);
+
+  // Encuadre: los lotes de la rotación (el casco queda lejos)
+  const rot = CAPAS.lotes.filter(l => /^Lote/.test(l.nombre)).flatMap(l => l.coords);
+  mapa.fitBounds(L.latLngBounds(rot), { paddingTopLeft: [10, 70], paddingBottomRight: [10, 230] });
+}
+
+function dibujarLotes(M) {
+  capaLotes.clearLayers();
+  const hoy = hoyISO();
+  for (const l of CAPAS.lotes) {
+    const u = M.porNombre.get(l.nombre);
+    if (!u) { // "Lote 7 (contiene 7.1 y 7.2)": solo contorno
+      L.polygon(l.coords, { color: '#ffffff', weight: 1, opacity: 0.6, fill: false, interactive: false }).addTo(capaLotes);
+      continue;
+    }
+    const est = M.estado.get(u.ID);
+    const ocupado = est && est.ocupado;
+    const esProximo = M.pasoSiguiente && M.pasoSiguiente.Unidad_Manejo === u.ID;
+    const enRotacion = si(u.En_rotacion) && si(u.Activo);
+    let estilo;
+    if (ocupado) estilo = { color: '#ff5252', weight: 3, fillColor: '#e53935', fillOpacity: 0.45 };
+    else if (esProximo) estilo = { color: '#4fc3f7', weight: 3, dashArray: '8 6', fillColor: '#4fc3f7', fillOpacity: 0.12 };
+    else if (enRotacion) estilo = { color: '#fdd835', weight: 2, fillColor: '#fdd835', fillOpacity: 0.06 };
+    else estilo = { color: '#e0e0e0', weight: 1.5, fillColor: '#e0e0e0', fillOpacity: 0.05 };
+
+    let texto = `<b>${esc(u.Nombre)}</b>`;
+    if (!vacio(u.Superficie_ha)) texto += ` · ${Number(u.Superficie_ha).toLocaleString('es-AR')} ha`;
+    if (ocupado) texto += `<br>Con vacas desde el ${fmt(est.entrada)} (${plural(dias(est.entrada, hoy), 'día', 'días')})`;
+    else if (est && est.ultimaSalida) texto += `<br>En descanso: ${plural(dias(est.ultimaSalida, hoy), 'día', 'días')} (salida ${fmt(est.ultimaSalida)})`;
+    else if (enRotacion) texto += '<br>Sin pastoreos registrados';
+    const paso = M.pendientes.find(p => p.Unidad_Manejo === u.ID);
+    if (paso && M.proy.get(paso.ID)) texto += `<br>Próximo en el plan: paso ${paso.Orden}, entrada ${fmt(M.proy.get(paso.ID).entrada)}`;
+
+    const pol = L.polygon(l.coords, estilo).bindPopup(texto).addTo(capaLotes);
+    if (/^Lote/.test(u.Nombre)) {
+      pol.bindTooltip(u.Nombre.replace(/^Lote /, ''), { permanent: true, direction: 'center', className: 'etiqueta-lote' });
+    }
+  }
+  if (mapa.hasLayer(capaEnsayo)) capaEnsayo.eachLayer(c => c.bringToFront());
+}
+
+// Punto dentro de polígono (coords en [lat, lng])
+function dentro(pt, coords) {
+  let adentro = false;
+  for (let i = 0, j = coords.length - 1; i < coords.length; j = i++) {
+    const [yi, xi] = coords[i], [yj, xj] = coords[j];
+    if ((yi > pt[0]) !== (yj > pt[0]) && pt[1] < ((xj - xi) * (pt[0] - yi)) / (yj - yi) + xi) adentro = !adentro;
+  }
+  return adentro;
+}
+function dondeEstoy(lat, lng) {
+  const pt = [lat, lng];
+  const sector = CAPAS.ensayo.find(s => dentro(pt, s.coords));
+  const lote = CAPAS.lotes.find(l => !/contiene/.test(l.nombre) && dentro(pt, l.coords))
+    || (CAPAS.lotes.find(l => /contiene/.test(l.nombre) && dentro(pt, l.coords)) ? { nombre: 'Lote 7.3' } : null);
+  if (sector) return `${lote ? lote.nombre + ' · ' : ''}${sector.nombre}`;
+  return lote ? lote.nombre : 'Fuera de los lotes';
+}
+
+function activarUbicacion() {
+  if (!navigator.geolocation) { toast('Este dispositivo no informa la ubicación'); return; }
+  if (vigilancia !== null) { // ya activa: centrar
+    if (marcaYo) mapa.setView(marcaYo.getLatLng(), Math.max(mapa.getZoom(), 17));
+    return;
+  }
+  $('#btn-ubicacion').classList.add('activo');
+  toast('Buscando tu ubicación…', 2500);
+  vigilancia = navigator.geolocation.watchPosition(pos => {
+    const { latitude: lat, longitude: lng, accuracy } = pos.coords;
+    if (!marcaYo) {
+      circuloYo = L.circle([lat, lng], { radius: accuracy, color: '#1565c0', weight: 1, fillOpacity: 0.12, interactive: false }).addTo(mapa);
+      marcaYo = L.circleMarker([lat, lng], { radius: 8, color: '#fff', weight: 3, fillColor: '#1e88e5', fillOpacity: 1 }).addTo(mapa);
+    } else {
+      marcaYo.setLatLng([lat, lng]); circuloYo.setLatLng([lat, lng]).setRadius(accuracy);
+    }
+    if (primerFix) { primerFix = false; mapa.setView([lat, lng], Math.max(mapa.getZoom(), 17)); }
+    const d = $('#donde');
+    d.textContent = `Estás en: ${dondeEstoy(lat, lng)} · ±${Math.round(accuracy)} m`;
+    d.hidden = false;
+  }, err => {
+    toast(err.code === 1 ? 'Falta el permiso de ubicación para esta app' : 'No se pudo obtener la ubicación');
+    navigator.geolocation.clearWatch(vigilancia); vigilancia = null; primerFix = true;
+    $('#btn-ubicacion').classList.remove('activo');
+  }, { enableHighAccuracy: true, maximumAge: 5000, timeout: 30000 });
+}
+
+// ---------- Tarjeta del rodeo ----------
+function dibujarTarjeta(M) {
+  const t = $('#tarjeta');
+  const hoy = hoyISO();
+  let h = '';
+  const cab = M.actual && !vacio(M.actual.Cabezas) ? M.actual.Cabezas : M.rodeo.Cabezas_actual;
+  h += `<h1>${esc(M.rodeo.Nombre)} · ${esc(cab)} cabezas</h1>`;
+  if (M.actual) {
+    const n = dias(M.actual.Fecha_entrada, hoy);
+    h += `<p class="lote">En <b>${esc(nombreUnidad(M, M.actual.Unidad_Manejo))}</b> desde el ${fmt(M.actual.Fecha_entrada)}</p>`;
+    h += `<p class="linea">Llevan <b>${plural(n, 'día', 'días')}</b>`;
+    if (M.pasoActual) {
+      const p = M.proy.get(M.pasoActual.ID);
+      h += ` · salida prevista <b>${fmt(p.salida)}</b> (paso ${M.pasoActual.Orden} del plan)`;
+    } else if (M.plan) h += ' · <b>fuera del plan</b>';
+    h += '</p>';
+  } else {
+    h += '<p class="lote">Sin pastoreo abierto</p>';
+  }
+  if (M.pasoSiguiente) {
+    const p = M.proy.get(M.pasoSiguiente.ID);
+    h += `<p class="linea">Próximo según el plan: <b>${esc(nombreUnidad(M, M.pasoSiguiente.Unidad_Manejo))}</b> · ${plural(Number(M.pasoSiguiente.Dias_ocupacion_prev) || 0, 'día', 'días')}${p ? ' · entrada ' + fmt(p.entrada) : ''}</p>`;
+  }
+  if (M.abiertos.length > 1) {
+    h += `<div class="aviso grave">Hay ${M.abiertos.length} pastoreos abiertos a la vez (${M.abiertos.map(e => esc(nombreUnidad(M, e.Unidad_Manejo))).join(', ')}). Falta cargar la salida de alguno.</div>`;
+  }
+  for (const c of S.conf) {
+    h += `<div class="aviso grave"><b>No se guardó un cambio de parcela</b> (${esc(nombreUnidad(M, c.op.nuevo_evento.Unidad_Manejo))}, ${fmt(c.op.fecha)}): ${esc(c.mensaje)}<br><button class="boton" type="button" data-descartar="${esc(c.op.op_id)}">Entendido</button></div>`;
+  }
+  if (S.demo) h += '<div class="aviso">Modo prueba: los cambios quedan solo en este dispositivo.</div>';
+  h += '<button id="btn-cambio" class="boton principal ancho" type="button">Cambio de parcela</button>';
+  t.innerHTML = h;
+  $('#btn-cambio').onclick = () => abrirCambio();
+  t.querySelectorAll('[data-descartar]').forEach(b => {
+    b.onclick = () => { S.conf = S.conf.filter(c => c.op.op_id !== b.dataset.descartar); persistir(); render(); };
+  });
+}
+
+// ---------- Cambio de parcela ----------
+let CP = null; // estado del formulario
+
+function abrirCambio() {
+  const M = modelo(S.snap);
+  const hoy = hoyISO();
+  CP = {
+    M,
+    fecha: hoy,
+    unidad: M.pasoSiguiente ? M.pasoSiguiente.Unidad_Manejo : '',
+    cabezas: M.actual && !vacio(M.actual.Cabezas) ? M.actual.Cabezas : M.rodeo.Cabezas_actual,
+    agua: true,
+    desvio: '',
+    motivo: '',
+    motivoOtro: '',
+    obs: '',
+  };
+  pintarFormulario();
+  $('#panel-cambio').hidden = false;
+}
+function cerrarCambio() { $('#panel-cambio').hidden = true; CP = null; if (window.speechSynthesis) speechSynthesis.cancel(); }
+
+function segunPlan() { return CP.M.pasoSiguiente && CP.unidad === CP.M.pasoSiguiente.Unidad_Manejo; }
+
+function pintarFormulario() {
+  const M = CP.M;
+  const c = $('#cp-cuerpo');
+  const rotacion = [...M.unidades.values()]
+    .filter(u => si(u.En_rotacion) && si(u.Activo) && (!M.actual || u.ID !== M.actual.Unidad_Manejo))
+    .sort((a, b) => a.Nombre.localeCompare(b.Nombre, 'es', { numeric: true }));
+  // Lotes subdivididos (5 y 6): se pueden elegir enteros, pero se aclara
+  const padres = new Set([...M.unidades.values()].map(u => u.Lote_padre).filter(p => !vacio(p)));
+  let h = '<h2 id="cp-titulo">Cambio de parcela</h2>';
+  if (M.actual) {
+    h += `<div class="caja">Salen de <b>${esc(nombreUnidad(M, M.actual.Unidad_Manejo))}</b> · entraron el ${fmt(M.actual.Fecha_entrada)}</div>`;
+  } else {
+    h += '<div class="caja">No hay ningún pastoreo abierto: solo se registra la entrada.</div>';
+  }
+  h += `<label for="cp-fecha">Fecha del cambio</label>
+    <input type="date" id="cp-fecha" value="${CP.fecha}" max="${hoyISO()}">
+    <label for="cp-unidad">Entran a</label>
+    <select id="cp-unidad">
+      <option value="">Elegí el potrero…</option>
+      ${rotacion.map(u => {
+        const plan = M.pasoSiguiente && M.pasoSiguiente.Unidad_Manejo === u.ID ? ' — según el plan' : '';
+        const entero = padres.has(u.ID) ? ' (entero)' : '';
+        return `<option value="${esc(u.ID)}" ${u.ID === CP.unidad ? 'selected' : ''}>${esc(u.Nombre)}${entero}${plan}</option>`;
+      }).join('')}
+    </select>
+    <p id="cp-plan" class="nota"></p>
+    <div id="cp-desvio" hidden>
+      <label>¿Por qué no se sigue el plan?</label>
+      <div class="opciones" id="cp-desvio-op">
+        <button type="button" data-v="Fuerza mayor">Fuerza mayor</button>
+        <button type="button" data-v="Decisión de manejo">Decisión de manejo</button>
+      </div>
+      <label for="cp-motivo">Motivo</label>
+      <select id="cp-motivo">
+        <option value="">Elegí un motivo…</option>
+        ${MOTIVOS.map(m => `<option ${m === CP.motivo ? 'selected' : ''}>${m}</option>`).join('')}
+        <option value="otro" ${CP.motivo === 'otro' ? 'selected' : ''}>Otro…</option>
+      </select>
+      <input id="cp-motivo-otro" placeholder="Escribí el motivo" value="${esc(CP.motivoOtro)}" ${CP.motivo === 'otro' ? '' : 'hidden'}>
+    </div>
+    <label for="cp-cabezas">Cabezas</label>
+    <input type="number" id="cp-cabezas" inputmode="numeric" min="1" value="${esc(CP.cabezas)}">
+    <label>¿Tienen agua en el potrero nuevo?</label>
+    <div class="opciones" id="cp-agua">
+      <button type="button" data-v="si">Sí</button>
+      <button type="button" data-v="no">No</button>
+    </div>
+    <label for="cp-obs">Observaciones</label>
+    <div class="con-mic">
+      <textarea id="cp-obs" placeholder="Opcional. Podés dictar con el micrófono.">${esc(CP.obs)}</textarea>
+      <button type="button" class="mic" id="cp-mic" aria-label="Dictar">🎤</button>
+    </div>
+    <p id="cp-error" class="error" hidden></p>
+    <div class="fila-botones">
+      <button type="button" class="boton" id="cp-cancelar">Cancelar</button>
+      <button type="button" class="boton principal" id="cp-seguir">Revisar</button>
+    </div>`;
+  c.innerHTML = h;
+
+  const leer = () => {
+    CP.fecha = $('#cp-fecha').value; CP.unidad = $('#cp-unidad').value;
+    CP.cabezas = $('#cp-cabezas').value; CP.obs = $('#cp-obs').value;
+    CP.motivo = $('#cp-motivo').value; CP.motivoOtro = $('#cp-motivo-otro').value;
+  };
+  const actualizar = () => {
+    leer();
+    const nota = $('#cp-plan');
+    const desvio = $('#cp-desvio');
+    if (!CP.unidad || !M.plan) { nota.textContent = ''; desvio.hidden = true; }
+    else if (segunPlan()) { nota.textContent = '✓ Es el que toca según el plan'; nota.className = 'nota ok'; desvio.hidden = true; }
+    else {
+      nota.textContent = M.pasoSiguiente
+        ? `Según el plan tocaba ${nombreUnidad(M, M.pasoSiguiente.Unidad_Manejo)}. Queda registrado como desvío.`
+        : 'El plan no tiene pasos pendientes. Queda registrado como desvío.';
+      nota.className = 'nota desvio'; desvio.hidden = false;
+    }
+    $('#cp-motivo-otro').hidden = CP.motivo !== 'otro';
+    marcar('#cp-desvio-op', CP.desvio);
+    marcar('#cp-agua', CP.agua ? 'si' : 'no');
+  };
+  c.querySelectorAll('#cp-desvio-op button').forEach(b => { b.onclick = () => { CP.desvio = b.dataset.v; actualizar(); }; });
+  c.querySelectorAll('#cp-agua button').forEach(b => { b.onclick = () => { CP.agua = b.dataset.v === 'si'; actualizar(); }; });
+  ['#cp-fecha', '#cp-unidad', '#cp-motivo', '#cp-motivo-otro', '#cp-cabezas', '#cp-obs'].forEach(s => { $(s).onchange = actualizar; });
+  $('#cp-mic').onclick = () => dictar($('#cp-obs'), $('#cp-mic'));
+  $('#cp-cancelar').onclick = cerrarCambio;
+  $('#cp-seguir').onclick = () => { actualizar(); const e = validar(); if (e) mostrarError(e); else pintarResumen(); };
+  actualizar();
+}
+function marcar(sel, valor) { document.querySelectorAll(sel + ' button').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.v === valor))); }
+function mostrarError(msg) { const e = $('#cp-error'); e.textContent = msg; e.hidden = false; }
+
+function validar() {
+  const M = CP.M;
+  if (!CP.fecha) return 'Falta la fecha del cambio.';
+  if (CP.fecha > hoyISO()) return 'La fecha no puede ser posterior a hoy.';
+  if (M.actual && CP.fecha < M.actual.Fecha_entrada) return `La fecha es anterior a la entrada al potrero actual (${fmt(M.actual.Fecha_entrada)}).`;
+  if (!CP.unidad) return 'Elegí a qué potrero entran.';
+  if (!(Number(CP.cabezas) > 0)) return 'Falta la cantidad de cabezas.';
+  if (M.plan && !segunPlan()) {
+    if (!CP.desvio) return 'Indicá si el desvío del plan es por fuerza mayor o por decisión de manejo.';
+    if (CP.motivo === 'otro' && !CP.motivoOtro.trim()) return 'Escribí el motivo del desvío.';
+  }
+  return '';
+}
+
+function textoMotivo() { return CP.motivo === 'otro' ? CP.motivoOtro.trim() : CP.motivo; }
+
+function pintarResumen() {
+  const M = CP.M;
+  const nuevo = nombreUnidad(M, CP.unidad);
+  const items = [];
+  if (M.actual) {
+    items.push(`Cerrar el pastoreo de <b>${esc(nombreUnidad(M, M.actual.Unidad_Manejo))}</b>: salida ${fmtLargo(CP.fecha)} (${plural(dias(M.actual.Fecha_entrada, CP.fecha), 'día', 'días')}).`);
+    items.push(M.pasoActual
+      ? `Tildar en el plan el <b>paso ${M.pasoActual.Orden}</b> (${esc(nombreUnidad(M, M.pasoActual.Unidad_Manejo))}).`
+      : `No se tilda ningún paso del plan: ${esc(nombreUnidad(M, M.actual.Unidad_Manejo))} no era el paso que tocaba.`);
+  }
+  items.push(`Abrir el pastoreo de <b>${esc(nuevo)}</b>: entrada ${fmtLargo(CP.fecha)}, ${esc(CP.cabezas)} cabezas, ${CP.agua ? 'con agua' : '<b>sin agua</b>'}.`);
+  const desvio = M.plan ? (segunPlan() ? 'Según plan' : CP.desvio) : '';
+  let extra = '';
+  if (desvio && desvio !== 'Según plan') extra += `<p class="nota desvio">Desvío del plan: ${esc(desvio)}${textoMotivo() ? ' — ' + esc(textoMotivo()) : ''}</p>`;
+  if (CP.obs.trim()) extra += `<p class="nota">Observaciones: ${esc(CP.obs.trim())}</p>`;
+
+  $('#cp-cuerpo').innerHTML = `
+    <h2 id="cp-titulo">Revisá antes de guardar</h2>
+    <p>Se van a hacer ${plural(items.length, 'cosa', 'cosas')}:</p>
+    <ol class="pasos">${items.map(i => `<li>${i}</li>`).join('')}</ol>
+    ${extra}
+    <button type="button" class="boton ancho" id="cp-leer">🔊 Leer en voz alta</button>
+    <div class="fila-botones">
+      <button type="button" class="boton" id="cp-volver">Volver</button>
+      <button type="button" class="boton principal" id="cp-guardar">Guardar</button>
+    </div>`;
+  $('#cp-leer').onclick = () => leerEnVozAlta($('#cp-cuerpo').querySelector('ol').innerText + ' ' + ($('#cp-cuerpo').querySelector('.nota')?.innerText || ''));
+  $('#cp-volver').onclick = pintarFormulario;
+  $('#cp-guardar').onclick = () => guardarCambio(desvio);
+}
+
+function guardarCambio(desvio) {
+  const M = CP.M;
+  const op = {
+    op_id: nuevoId() + nuevoId(),
+    tipo: 'cambio_parcela',
+    creado: new Date().toISOString(),
+    persona: S.user ? S.user.ID : '',
+    rodeo: M.rodeo.ID,
+    fecha: CP.fecha,
+    cerrar_evento: M.actual ? M.actual.ID : null,
+    entrada_cerrado: M.actual ? M.actual.Fecha_entrada : null,
+    paso_plan: M.pasoActual ? M.pasoActual.ID : null,
+    nuevo_evento: {
+      ID: nuevoId(),
+      Unidad_Manejo: CP.unidad,
+      Rodeo: M.rodeo.ID,
+      Fecha_entrada: CP.fecha,
+      Cabezas: Number(CP.cabezas),
+      Peso_prom_kg: vacio(M.rodeo.Peso_prom_kg) ? '' : Number(M.rodeo.Peso_prom_kg),
+      Agua_disponible: CP.agua,
+      Plan: M.plan ? M.plan.ID : '',
+      Observaciones: CP.obs.trim(),
+      Desvio_plan: desvio,
+      Motivo_desvio: desvio && desvio !== 'Según plan' ? textoMotivo() : '',
+    },
+  };
+  aplicarLocal(S.snap, op);
+  S.pend.push(op);
+  persistir();
+  cerrarCambio();
+  render();
+  toast(S.demo ? 'Guardado (modo prueba)' : 'Guardado en el celular. Se envía al sincronizar.');
+  sincronizar();
+}
+
+// ---------- Voz ----------
+function leerEnVozAlta(texto) {
+  if (!('speechSynthesis' in window)) { toast('Este navegador no puede leer en voz alta'); return; }
+  speechSynthesis.cancel();
+  const u = new SpeechSynthesisUtterance(texto);
+  u.lang = 'es-AR';
+  const voz = speechSynthesis.getVoices().find(v => /^es/i.test(v.lang));
+  if (voz) u.voice = voz;
+  speechSynthesis.speak(u);
+}
+function dictar(campo, boton) {
+  const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+  if (!SR) { toast('Usá el micrófono del teclado para dictar'); campo.focus(); return; }
+  const rec = new SR();
+  rec.lang = 'es-AR'; rec.interimResults = false; rec.maxAlternatives = 1;
+  rec.onresult = e => {
+    const t = Array.from(e.results).map(r => r[0].transcript).join(' ');
+    campo.value = (campo.value.trim() ? campo.value.trim() + ' ' : '') + t;
+    campo.dispatchEvent(new Event('change'));
+  };
+  rec.onerror = e => toast(e.error === 'network' ? 'Sin señal: usá el micrófono del teclado' : 'No se pudo dictar');
+  rec.onend = () => boton.classList.remove('grabando');
+  boton.classList.add('grabando');
+  try { rec.start(); } catch (e) { boton.classList.remove('grabando'); }
+}
+
+// ---------- Sincronización ----------
+async function api(accion, extra = {}) {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 30000);
+  try {
+    const r = await fetch(CONFIG.API_URL, {
+      method: 'POST',
+      // text/plain evita la consulta previa (CORS) que Apps Script no responde
+      headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+      body: JSON.stringify(Object.assign({ accion, token: S.user ? S.user.codigo : '' }, extra)),
+      signal: ctrl.signal,
+    });
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    const j = await r.json();
+    if (j.error) { const e = new Error(j.error); e.codigo = j.codigo; throw e; }
+    return j;
+  } finally { clearTimeout(timer); }
+}
+
+async function cargarDemo() {
+  const r = await fetch('dev/demo-snapshot.json', { cache: 'no-store' });
+  if (!r.ok) throw new Error('No está dev/demo-snapshot.json');
+  S.snap = await r.json();
+  for (const op of S.pend) aplicarLocal(S.snap, op);
+  persistir();
+}
+
+async function sincronizar(manual = false) {
+  if (S.sincronizando) return;
+  if (S.demo) {
+    if (!S.snap) { try { await cargarDemo(); } catch (e) { toast(e.message); return; } }
+    render();
+    if (manual) toast('Modo prueba: no hay planilla conectada');
+    return;
+  }
+  if (!S.user) { mostrarLogin(); return; }
+  S.sincronizando = true; pintarSync();
+  try {
+    let resp;
+    if (S.pend.length) {
+      resp = await api('enviar', { ops: S.pend });
+      const porId = new Map(resp.resultados.map(r => [r.op_id, r]));
+      const quedan = [];
+      for (const op of S.pend) {
+        const r = porId.get(op.op_id);
+        if (!r || r.estado === 'error') quedan.push(op);
+        else if (r.estado === 'conflicto') S.conf.push({ op, mensaje: r.mensaje });
+      }
+      S.pend = quedan;
+      const errores = resp.resultados.filter(r => r.estado === 'error');
+      if (errores.length) toast('No se pudo guardar un cambio: ' + errores[0].mensaje, 6000);
+    } else {
+      resp = await api('datos');
+    }
+    S.snap = resp.datos;
+    for (const op of S.pend) aplicarLocal(S.snap, op);
+    S.ultimaSync = new Date().toISOString();
+    S.errorSync = false;
+    persistir();
+    if (manual) toast('Al día con la planilla');
+  } catch (e) {
+    if (e.codigo === 'auth') { S.user = null; persistir(); mostrarLogin('El código ya no es válido. Pedile uno nuevo a Emiliano.'); }
+    else { S.errorSync = true; if (manual) toast('Sin conexión. Los cambios quedan guardados en el celular.'); }
+  } finally {
+    S.sincronizando = false;
+    render();
+  }
+}
+
+function pintarSync() {
+  const b = $('#btn-sync');
+  b.className = 'chip';
+  if (S.demo) { b.textContent = S.pend.length ? `Prueba · ${S.pend.length} cambios` : 'Modo prueba'; return; }
+  if (S.sincronizando) { b.textContent = 'Sincronizando…'; return; }
+  if (S.pend.length) {
+    b.classList.add('pendiente');
+    b.textContent = `${S.pend.length} sin enviar`;
+    return;
+  }
+  if (S.errorSync) { b.classList.add('error'); b.textContent = 'Sin conexión'; return; }
+  if (S.ultimaSync) {
+    const d = new Date(S.ultimaSync);
+    const hora = d.toLocaleTimeString('es-AR', { hour: '2-digit', minute: '2-digit' });
+    const dia = d.toDateString() === new Date().toDateString() ? '' : ' ' + d.toLocaleDateString('es-AR', { day: '2-digit', month: '2-digit' });
+    b.textContent = `Al día ·${dia} ${hora}`;
+  } else b.textContent = 'Sincronizar';
+}
+
+// ---------- Ingreso ----------
+function mostrarLogin(msg) {
+  $('#login').hidden = false;
+  const e = $('#login-error');
+  e.hidden = !msg; e.textContent = msg || '';
+  setTimeout(() => $('#login-codigo').focus(), 50);
+}
+async function ingresar(ev) {
+  ev.preventDefault();
+  const codigo = $('#login-codigo').value.trim().toUpperCase();
+  if (!codigo) return;
+  const e = $('#login-error'); e.hidden = true;
+  try {
+    S.user = { codigo };
+    const r = await api('login');
+    S.user = { codigo, ID: r.persona.ID, Nombre: r.persona.Nombre };
+    persistir();
+    $('#login').hidden = true;
+    await sincronizar(true);
+  } catch (err) {
+    S.user = null;
+    e.textContent = err.codigo === 'auth' ? 'Código incorrecto.' : 'No hay conexión. Para ingresar la primera vez hace falta señal.';
+    e.hidden = false;
+  }
+}
+
+// ---------- Render general ----------
+function render() {
+  pintarSync();
+  $('#menu-usuario').textContent = S.demo ? 'Modo prueba (sin planilla conectada)' : S.user ? `Usuario: ${S.user.Nombre}` : 'Sin ingresar';
+  $('#menu-version').textContent = `Versión ${CONFIG.VERSION}`;
+  $('#btn-salir').hidden = S.demo || !S.user;
+  if (!S.snap) {
+    $('#tarjeta').innerHTML = '<p class="linea">Todavía no hay datos en este dispositivo. Conectate a internet y tocá <b>Sincronizar</b>.</p>';
+    return;
+  }
+  const M = modelo(S.snap);
+  dibujarLotes(M);
+  dibujarTarjeta(M);
+}
+
+function iniciar() {
+  iniciarMapa();
+  $('#btn-sync').onclick = () => sincronizar(true);
+  $('#btn-menu').onclick = () => { $('#menu').hidden = !$('#menu').hidden; };
+  $('#mapa').addEventListener('click', () => { $('#menu').hidden = true; });
+  $('#btn-salir').onclick = () => {
+    if (S.pend.length && !confirm(`Hay ${plural(S.pend.length, 'cambio', 'cambios')} sin enviar. Si cerrás sesión se pierden. ¿Cerrar igual?`)) return;
+    localStorage.clear();
+    location.reload();
+  };
+  $('#form-login').addEventListener('submit', ingresar);
+  window.addEventListener('online', () => sincronizar());
+  render();
+  if (!S.demo && !S.user) mostrarLogin();
+  else sincronizar();
+  if ('serviceWorker' in navigator && location.protocol !== 'file:') {
+    navigator.serviceWorker.register('sw.js').catch(e => console.warn('Service worker', e));
+  }
+}
+iniciar();

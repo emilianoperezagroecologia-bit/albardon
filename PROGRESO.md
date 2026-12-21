@@ -15,22 +15,20 @@
 
 ## Hecho
 
-- `index.html` — estructura de pantallas (mapa, tarjeta del rodeo, panel de cambio de parcela, ingreso).
-- `css/app.css` — estilos, pensado para celular.
-- `js/config.js` — `API_URL` vacía = modo prueba con datos locales.
-- `js/capas.js` — polígonos de los 18 lotes y 14 sectores del ensayo 7.1, generados del KML.
-- `dev/demo-snapshot.json` — copia de prueba de la planilla al 21/12 (NO se sube a GitHub).
+- Módulo 1 completo y probado en modo prueba (computadora, tamaño celular): mapa con potrero ocupado
+  en rojo y próximo en celeste, ensayo 7.1, ubicación; cambio de parcela con plan, desvío, resumen,
+  voz y cola sin señal. Ver README.md.
+- `apps-script/Code.gs` escrito; sintaxis verificada, todavía NO probado contra la planilla real.
+- El modo sin señal (`sw.js`) no se pudo probar en el navegador interno (no admite service workers):
+  probarlo en el celular cuando esté publicado.
 
 ## Falta (en este orden)
 
-1. `js/app.js` — lógica: mapa (potrero ocupado pintado en rojo, próximo en celeste, ensayo, "estás en…"
-   con GPS), tarjeta del rodeo, cambio de parcela en 3 pasos automáticos con desvío del plan,
-   dictado y lectura en voz alta, cola de envíos sin señal y sincronización.
-2. `sw.js` + `manifest.webmanifest` + íconos — instalación y funcionamiento sin señal.
-3. `apps-script/Code.gs` — lee las tablas y aplica los cambios con control de conflictos
-   (si dos personas cargan el mismo cambio sin señal).
-4. `dev/servir.ps1` — servidor local para probar en la computadora.
-5. Probar todo en modo prueba; después pegar el Apps Script en la planilla y publicar en GitHub.
+1. Emiliano: pegar Code.gs en la planilla, ejecutar `configurarApp`, implementar como app web.
+2. Poner la URL en `js/config.js`; probar primero solo lectura contra la planilla real.
+3. Crear el repositorio en GitHub, subir, activar Pages.
+4. Instalar en el celular y probar sin señal (modo avión).
+5. Después: próximos módulos (muestreos de forraje, condición corporal, informes).
 
 ## Para revisar con Emiliano
 

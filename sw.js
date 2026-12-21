@@ -1,0 +1,67 @@
+// Service worker: hace que la app abra sin señal y guarda la imagen satelital ya vista.
+const APP = 'alb-app-v1';
+const TESELAS = 'alb-teselas';
+const MAX_TESELAS = 4000;
+const ARCHIVOS = [
+  './', 'index.html', 'css/app.css', 'js/config.js', 'js/capas.js', 'js/app.js',
+  'manifest.webmanifest', 'icons/icon-192.png', 'icons/icon-512.png',
+  'https://unpkg.com/leaflet@1.9.4/dist/leaflet.css',
+  'https://unpkg.com/leaflet@1.9.4/dist/leaflet.js',
+];
+
+self.addEventListener('install', e => {
+  e.waitUntil(caches.open(APP).then(c => c.addAll(ARCHIVOS)).then(() => self.skipWaiting()));
+});
+
+self.addEventListener('activate', e => {
+  e.waitUntil(
+    caches.keys()
+      .then(claves => Promise.all(claves.filter(k => k !== APP && k !== TESELAS).map(k => caches.delete(k))))
+      .then(() => self.clients.claim())
+  );
+});
+
+self.addEventListener('fetch', e => {
+  const req = e.request;
+  if (req.method !== 'GET') return;
+  const url = new URL(req.url);
+  // La planilla (Apps Script) y los datos de prueba siempre van por la red
+  if (/(^|\.)google(usercontent)?\.com$/.test(url.hostname) || url.pathname.endsWith('demo-snapshot.json')) return;
+  if (url.hostname.endsWith('arcgisonline.com')) { e.respondWith(tesela(req)); return; }
+  e.respondWith(archivoApp(req));
+});
+
+// Archivos de la app: responde con lo guardado y actualiza en segundo plano.
+// Una versión nueva aparece la próxima vez que se abre la app.
+async function archivoApp(req) {
+  const cache = await caches.open(APP);
+  const guardado = await cache.match(req, { ignoreSearch: true });
+  const red = fetch(req).then(r => { if (r.ok) cache.put(req, r.clone()); return r; }).catch(() => null);
+  return guardado || (await red) || new Response('Sin conexión', { status: 503 });
+}
+
+// Imagen satelital: primero lo guardado; si no está, la red, y se guarda para la próxima.
+async function tesela(req) {
+  const cache = await caches.open(TESELAS);
+  const guardada = await cache.match(req);
+  if (guardada) return guardada;
+  let r;
+  try {
+    r = await fetch(req);
+  } catch (err) {
+    return new Response('', { status: 504 });
+  }
+  // Si el celular se queda sin espacio, la imagen se muestra igual aunque no se guarde
+  if (r.ok) cache.put(req, r.clone()).then(() => recortar(cache)).catch(() => {});
+  return r;
+}
+
+let recortando = false;
+async function recortar(cache) {
+  if (recortando) return;
+  recortando = true;
+  try {
+    const claves = await cache.keys();
+    for (let i = 0; i < claves.length - MAX_TESELAS; i++) await cache.delete(claves[i]);
+  } finally { recortando = false; }
+}
