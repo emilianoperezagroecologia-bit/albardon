@@ -22,13 +22,17 @@
 - El modo sin señal (`sw.js`) no se pudo probar en el navegador interno (no admite service workers):
   probarlo en el celular cuando esté publicado.
 
+- 21/12: Apps Script instalado en la planilla (hojas App_Usuarios y App_Registro creadas) e
+  implementado como app web con acceso "Cualquier usuario". Lectura real probada: datos correctos.
+- 21/12: publicada en **https://emilianoperezagroecologia-bit.github.io/albardon/**
+  (repositorio `emilianoperezagroecologia-bit/albardon`, GitHub Pages desde `main` / raíz).
+
 ## Falta (en este orden)
 
-1. Emiliano: pegar Code.gs en la planilla, ejecutar `configurarApp`, implementar como app web.
-2. Poner la URL en `js/config.js`; probar primero solo lectura contra la planilla real.
-3. Crear el repositorio en GitHub, subir, activar Pages.
-4. Instalar en el celular y probar sin señal (modo avión).
-5. Después: próximos módulos (muestreos de forraje, condición corporal, informes).
+1. Instalar en el celular y probar que abre sin señal (modo avión).
+2. Primer cambio de parcela real desde la app → revisar en la planilla que se grabó bien.
+3. Repartir los códigos de App_Usuarios al equipo.
+4. Después: próximos módulos (muestreos de forraje, condición corporal, informes).
 
 ## Para revisar con Emiliano
 
