@@ -29,7 +29,7 @@
 
 ## Falta (en este orden)
 
-1. Instalar en el celular y probar que abre sin señal (modo avión).
+1. ~~Instalar en el celular y probar sin señal~~ — hecho 21/12: instalada en el Android de Emiliano, abre en modo avión con mapa y datos.
 2. Primer cambio de parcela real desde la app → revisar en la planilla que se grabó bien.
 3. Repartir los códigos de App_Usuarios al equipo.
 4. Después: próximos módulos (muestreos de forraje, condición corporal, informes).

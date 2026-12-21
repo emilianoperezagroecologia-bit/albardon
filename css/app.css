@@ -53,7 +53,7 @@ button { font: inherit; color: inherit; }
   max-width: 55vw; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
 .chip.pendiente { background: #f9a825; border-color: #f9a825; color: #1d1d1b; }
-.chip.error { background: #6d4c41; border-color: #6d4c41; }
+.chip.error { background: #ffe0b2; border-color: #ffe0b2; color: #3e2723; }
 .icono { background: none; border: 0; color: #fff; font-size: 22px; padding: 4px 8px; cursor: pointer; }
 
 .menu {
