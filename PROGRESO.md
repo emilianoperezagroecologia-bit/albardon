@@ -64,4 +64,6 @@
 - v0.6.0: **editar el plan desde la app**. Necesita la versión nueva de `Code.gs` (acción `editar_plan`) implementada en la
   planilla; mientras tanto el botón no aparece. Probado con `dev/prueba-plan.js`.
 - 22/12: script con `editar_plan` implementado en la planilla; el botón *Editar plan* ya aparece en el celular de Emiliano.
-  Falta la primera edición real.
+  Primera edición real (nota de prueba en el Lote 3) verificada en la planilla: solo cambió eso y la numeración.
+- La planilla tiene la zona horaria del Pacífico: la hora de App_Registro sale 5 h atrasada. Las fechas de pastoreo no se
+  afectan (se leen y escriben con la misma zona).
