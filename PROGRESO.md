@@ -57,3 +57,5 @@
 - Decisión de Emiliano: los potreros madre 5 y 6 no aparecen en ninguna lista y no se cuentan sus usos ni
   descansos anteriores a la subdivisión.
 - v0.4.1: la app se actualiza sola (antes había que cerrarla y abrirla dos veces, y no avisaba).
+- Plan reordenado por Emiliano en la planilla: 5.3 al final (orden 32), 6.2 en el 22, y 10 días para el 6.1 y 4 para el 6.2.
+- v0.5.0: sección **Plan de pastoreo** (solo lectura).

@@ -196,4 +196,11 @@ button.menu-item { cursor: pointer; }
 .uso .nota { margin-top: 3px; }
 .uso .obs { font-style: italic; }
 
-.tarjeta .fila-botones .principal { flex: 2; }
+.tarjeta .fila-botones .boton { flex: 0 1 auto; padding-left: 14px; padding-right: 14px; }
+.tarjeta .fila-botones .principal { flex: 1; }
+
+/* Plan de pastoreo */
+.pot-valor small { font-weight: 400; font-size: 12px; text-align: right; }
+.pot-fila small.obs { font-style: italic; }
+.plan-hechos { margin-top: 16px; }
+.plan-hechos summary { padding: 12px 8px; cursor: pointer; font-weight: 700; color: var(--tenue); }

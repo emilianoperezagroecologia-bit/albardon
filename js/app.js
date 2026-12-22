@@ -269,7 +269,7 @@ function dibujarTarjeta(M) {
     if (M.pasoActual) {
       const p = M.proy.get(M.pasoActual.ID);
       h += ` · salida prevista <b>${fmt(p.salida)}</b> (paso ${M.pasoActual.Orden} del plan)`;
-    } else if (M.plan) h += ' · <b>fuera del plan</b>';
+    } else if (M.pendientes.length) h += ' · <b>fuera del plan</b>';
     h += '</p>';
   } else {
     h += '<p class="lote">Sin pastoreo abierto</p>';
@@ -285,10 +285,11 @@ function dibujarTarjeta(M) {
     h += `<div class="aviso grave"><b>No se guardó un cambio de parcela</b> (${esc(nombreUnidad(M, c.op.nuevo_evento.Unidad_Manejo))}, ${fmt(c.op.fecha)}): ${esc(c.mensaje)}<br><button class="boton" type="button" data-descartar="${esc(c.op.op_id)}">Entendido</button></div>`;
   }
   if (S.demo) h += '<div class="aviso">Modo prueba: los cambios quedan solo en este dispositivo.</div>';
-  h += '<div class="fila-botones"><button id="btn-tarjeta-estados" class="boton" type="button">Potreros</button><button id="btn-cambio" class="boton principal" type="button">Cambio de parcela</button></div>';
+  h += '<div class="fila-botones"><button id="btn-tarjeta-estados" class="boton" type="button">Potreros</button><button id="btn-tarjeta-plan" class="boton" type="button">Plan</button><button id="btn-cambio" class="boton principal" type="button">Cambio de parcela</button></div>';
   t.innerHTML = h;
   $('#btn-cambio').onclick = () => abrirCambio();
   $('#btn-tarjeta-estados').onclick = abrirEstados;
+  $('#btn-tarjeta-plan').onclick = abrirPlan;
   t.querySelectorAll('[data-descartar]').forEach(b => {
     b.onclick = () => { S.conf = S.conf.filter(c => c.op.op_id !== b.dataset.descartar); persistir(); render(); };
   });
@@ -353,7 +354,7 @@ function globoPotrero(M, u) {
   }
   div.innerHTML = h;
   const b = div.querySelector('button');
-  if (b) b.onclick = () => abrirPotrero(u.ID, false);
+  if (b) b.onclick = () => abrirPotrero(u.ID, null);
   return div;
 }
 
@@ -388,11 +389,12 @@ function pintarEstados() {
   h += '<button id="pot-cerrar" class="boton ancho" type="button">Cerrar</button>';
   const c = $('#pot-cuerpo');
   c.innerHTML = h;
-  c.querySelectorAll('[data-id]').forEach(b => { b.onclick = () => abrirPotrero(b.dataset.id, true); });
+  c.querySelectorAll('[data-id]').forEach(b => { b.onclick = () => abrirPotrero(b.dataset.id, pintarEstados); });
   $('#pot-cerrar').onclick = cerrarPotreros;
 }
 
-function abrirPotrero(id, desdeLista) {
+/** Ficha con todos los usos. `volver` repinta la lista de la que se vino (estados o plan); null si se vino del mapa. */
+function abrirPotrero(id, volver) {
   const M = modelo(S.snap), u = M.unidades.get(id), usos = usosDe(M, u);
   let h = `<h2 id="pot-titulo">${esc(u.Nombre)}${vacio(u.Superficie_ha) ? '' : ` · ${numero(Number(u.Superficie_ha), 2)} ha`}</h2><div class="caja">${textoEstado(M, u) || 'Sin datos de pastoreo'}</div>`;
 
@@ -418,12 +420,74 @@ function abrirPotrero(id, desdeLista) {
       ${datos.length ? `<p class="nota">${esc(datos.join(' · '))}</p>` : ''}${desvio}
       ${vacio(e.Observaciones) ? '' : `<p class="nota obs">${esc(e.Observaciones)}</p>`}</div>`;
   }).join('') || '<p class="nota">Todavía no hay pastoreos registrados en este potrero.</p>';
-  h += `<div class="fila-botones">${desdeLista ? '<button id="pot-volver" class="boton" type="button">Volver</button>' : ''}<button id="pot-cerrar" class="boton principal" type="button">Cerrar</button></div>`;
+  h += `<div class="fila-botones">${volver ? '<button id="pot-volver" class="boton" type="button">Volver</button>' : ''}<button id="pot-cerrar" class="boton principal" type="button">Cerrar</button></div>`;
   const c = $('#pot-cuerpo');
   c.innerHTML = h;
   $('#panel-potreros').hidden = false;
   c.scrollTop = 0;
-  if (desdeLista) $('#pot-volver').onclick = () => { pintarEstados(); c.scrollTop = 0; };
+  if (volver) $('#pot-volver').onclick = () => { volver(); c.scrollTop = 0; };
+  $('#pot-cerrar').onclick = cerrarPotreros;
+}
+
+// ---------- Plan de pastoreo ----------
+function abrirPlan() {
+  $('#menu').hidden = true;
+  if (!S.snap) { toast('Todavía no hay datos. Tocá Sincronizar con señal.'); return; }
+  pintarPlan();
+  $('#panel-potreros').hidden = false;
+  $('#pot-cuerpo').scrollTop = 0;
+}
+
+/** Pasos que faltan, con el descanso que va a tener cada potrero al entrar (si se repite, cuenta desde su paso anterior). */
+function pasosConDescanso(M) {
+  const salida = new Map([...M.estado].map(([id, s]) => [id, s.ultimaSalida]));
+  return M.pendientes.filter(p => p !== M.pasoActual).map(p => {
+    const f = M.proy.get(p.ID), previa = salida.get(p.Unidad_Manejo);
+    salida.set(p.Unidad_Manejo, f.salida);
+    return { p, ...f, descanso: previa ? dias(previa, f.entrada) : null };
+  });
+}
+
+function pintarPlan() {
+  const M = modelo(S.snap), hoy = hoyISO();
+  const duracion = p => plural(Number(p.Dias_ocupacion_prev) || 0, 'día', 'días');
+  const fila = (id, orden, detalle, valor, nota, clase = '') => `<button type="button" class="pot-fila ${clase}" data-id="${esc(id)}">
+    <span><b>${esc(nombreUnidad(M, id))}</b><small>${orden ? `paso ${esc(orden)} · ` : ''}${detalle}</small>${vacio(nota) ? '' : `<small class="obs">${esc(nota)}</small>`}</span>
+    <span class="pot-valor">${valor}</span></button>`;
+  const desc = n => (n === null ? '—' : `${plural(n, 'día', 'días')}<small>de descanso</small>`);
+  const siguen = pasosConDescanso(M);
+  let h = '<h2 id="pot-titulo">Plan de pastoreo</h2>';
+  if (!M.plan) h += '<p class="nota">No hay ningún plan en curso en la planilla.</p>';
+  else if (!M.pendientes.length) h += '<p class="nota">El plan está terminado: no quedan pasos por hacer.</p>';
+  else {
+    const fin = M.proy.get(M.pendientes[M.pendientes.length - 1].ID).salida;
+    const menor = siguen.filter(x => x.descanso !== null).reduce((a, b) => (!a || b.descanso < a.descanso ? b : a), null);
+    h += `<div class="caja">${siguen.length === 1 ? 'Falta' : 'Faltan'} <b>${plural(siguen.length, 'cambio', 'cambios')}</b> · termina el <b>${fmt(fin)}</b>${menor ? `<br>El que entra con menos descanso: <b>${esc(nombreUnidad(M, menor.p.Unidad_Manejo))}</b>, ${plural(menor.descanso, 'día', 'días')}` : ''}</div>`;
+    h += '<p class="nota">Las fechas se corren solas cuando se carga cada cambio de parcela.</p>';
+  }
+  if (M.plan && M.actual) {
+    const id = M.actual.Unidad_Manejo, desde = `desde el ${fmt(M.actual.Fecha_entrada)}`;
+    const uso = usosDe(M, M.unidades.get(id)).find(x => x.e === M.actual);
+    h += '<h3>Ahora</h3>';
+    if (M.pasoActual) {
+      const sale = M.proy.get(M.pasoActual.ID).salida;
+      h += fila(id, M.pasoActual.Orden, `${desde} · sale el ${fmt(sale)}`, desc(uso ? uso.descansoPrevio : null), M.pasoActual.Notas, 'ocupado');
+      if (hoy > sale) h += `<div class="aviso">Tenían que salir el ${fmt(sale)}. Las fechas que siguen se van a correr cuando cargues el cambio.</div>`;
+    } else h += fila(id, '', `${desde}${M.pendientes.length ? ' · fuera del plan' : ''}`, desc(uso ? uso.descansoPrevio : null), '', 'ocupado');
+  }
+  if (siguen.length) {
+    h += '<h3>Lo que sigue</h3>' + siguen.map(x =>
+      fila(x.p.Unidad_Manejo, x.p.Orden, `${fmt(x.entrada)} al ${fmt(x.salida)} · ${duracion(x.p)}`, desc(x.descanso), x.p.Notas)).join('');
+  }
+  const hechos = M.pasos.filter(p => si(p.Ejecutado));
+  if (hechos.length) {
+    h += `<details class="plan-hechos"><summary>Pasos hechos (${hechos.length})</summary>${hechos.map(p =>
+      `<div class="uso"><div class="uso-cabeza"><span>${esc(p.Orden)}. ${esc(nombreUnidad(M, p.Unidad_Manejo))}</span><span>${duracion(p)} previstos</span></div></div>`).join('')}</details>`;
+  }
+  h += '<button id="pot-cerrar" class="boton ancho" type="button">Cerrar</button>';
+  const c = $('#pot-cuerpo');
+  c.innerHTML = h;
+  c.querySelectorAll('[data-id]').forEach(b => { b.onclick = () => abrirPotrero(b.dataset.id, pintarPlan); });
   $('#pot-cerrar').onclick = cerrarPotreros;
 }
 
@@ -884,6 +948,7 @@ function iniciar() {
   $('#btn-menu').onclick = () => { $('#menu').hidden = !$('#menu').hidden; };
   $('#btn-economia').onclick = abrirEconomia;
   $('#btn-estados').onclick = abrirEstados;
+  $('#btn-plan').onclick = abrirPlan;
   $('#mapa').addEventListener('click', () => { $('#menu').hidden = true; });
   $('#btn-salir').onclick = () => {
     if (S.pend.length && !confirm(`Hay ${plural(S.pend.length, 'cambio', 'cambios')} sin enviar. Si cerrás sesión se pierden. ¿Cerrar igual?`)) return;

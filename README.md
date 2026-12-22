@@ -18,6 +18,8 @@ Hoja de Google **Albardon_Produccion**, la misma que AppSheet, así que las dos 
 - **Estado de los potreros** (botón *Potreros* o menú ☰): ocupados y en descanso, del que más descansó al
   que menos, con la próxima entrada según el plan. Los potreros madre (5 y 6, ya subdivididos) no se
   muestran, y los usos de las subdivisiones cuentan desde que existen como tales.
+- **Plan de pastoreo** (botón *Plan* o menú ☰): dónde están ahora, los pasos que faltan con fechas, días y
+  descanso de cada potrero al entrar, y los pasos ya hechos. Es solo para ver: se edita en la planilla.
 - **Mi ubicación** (◎): punto azul y aviso de en qué lote y en qué sector del ensayo estás.
   El GPS funciona sin señal de celular. La imagen satelital se ve sin señal solo en las zonas que ya
   se miraron con conexión: conviene recorrer el mapa en el casco antes de salir.
