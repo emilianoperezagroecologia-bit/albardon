@@ -178,3 +178,22 @@ button.menu-item { cursor: pointer; }
 .eco-fila.total { background: var(--fondo-2); font-weight: 700; font-size: 16px; }
 .eco-fila.total b { color: var(--ok); }
 .eco-fila.total.negativo b { color: var(--rojo); }
+
+/* Potreros: estado y usos */
+.globo-usos { margin-top: 8px; padding-top: 6px; border-top: 1px solid var(--borde); }
+.leaflet-popup-content .boton { min-height: 40px; padding: 6px 12px; font-size: 14px; }
+.pot-fila {
+  display: flex; justify-content: space-between; align-items: center; gap: 12px; width: 100%; text-align: left;
+  padding: 10px 8px; border: 0; border-bottom: 1px solid var(--borde); background: none; cursor: pointer; min-height: 52px;
+}
+.pot-fila small { display: block; color: var(--tenue); font-size: 14px; }
+.pot-valor { white-space: nowrap; font-weight: 700; font-variant-numeric: tabular-nums; }
+.pot-fila.ocupado { background: #ffebee; }
+.pot-fila.ocupado .pot-valor { color: var(--rojo); }
+.uso { padding: 10px 8px; border-bottom: 1px solid var(--borde); }
+.uso.abierto { background: #ffebee; }
+.uso-cabeza { display: flex; justify-content: space-between; gap: 12px; }
+.uso .nota { margin-top: 3px; }
+.uso .obs { font-style: italic; }
+
+.tarjeta .fila-botones .principal { flex: 2; }

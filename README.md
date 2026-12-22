@@ -13,6 +13,11 @@ Hoja de Google **Albardon_Produccion**, la misma que AppSheet, así que las dos 
 - **Mapa** con imagen satelital, los lotes y el ensayo 7.1. El potrero con vacas se pinta de rojo y el
   próximo según el plan, de celeste punteado. Tocando un lote: días de ocupación o de descanso y su
   próximo paso en el plan.
+- **Usos de cada potrero:** al tocar un lote en el mapa se ven sus últimos tres usos y un botón para verlos
+  todos, con días, cabezas, descanso previo, mediciones, desvíos y observaciones.
+- **Estado de los potreros** (botón *Potreros* o menú ☰): ocupados y en descanso, del que más descansó al
+  que menos, con la próxima entrada según el plan. Los potreros madre (5 y 6, ya subdivididos) no se
+  muestran, y los usos de las subdivisiones cuentan desde que existen como tales.
 - **Mi ubicación** (◎): punto azul y aviso de en qué lote y en qué sector del ensayo estás.
   El GPS funciona sin señal de celular. La imagen satelital se ve sin señal solo en las zonas que ya
   se miraron con conexión: conviene recorrer el mapa en el casco antes de salir.

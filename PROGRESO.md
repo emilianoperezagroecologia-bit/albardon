@@ -50,3 +50,9 @@
 - Conectada el 22/12: la planilla Albardon_Economia (hoja de Google, reemplaza al Excel) se lee desde
   `Code.gs` y Emiliano ya ve la pantalla en el celular.
 - Más adelante: cargar gastos y ventas desde el celular.
+
+## Potreros (22/12)
+
+- v0.4.0: sección **Estado de los potreros** y usos de cada lote desde el mapa.
+- Decisión de Emiliano: los potreros madre 5 y 6 no aparecen en ninguna lista y no se cuentan sus usos ni
+  descansos anteriores a la subdivisión.

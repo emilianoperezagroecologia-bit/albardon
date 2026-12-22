@@ -78,14 +78,23 @@ function modelo(snap) {
   const abiertos = eventos.filter(e => vacio(e.Fecha_salida));
   const actual = abiertos[abiertos.length - 1] || null;
 
-  // Estado_pastoreo y Ultima_salida de cada unidad
-  const estado = new Map();
-  for (const e of T.Pastoreo_Eventos) {
-    if (vacio(e.Fecha_entrada)) continue;
-    const s = estado.get(e.Unidad_Manejo) || { ocupado: false, ultimaSalida: '', entrada: '' };
-    if (vacio(e.Fecha_salida)) { s.ocupado = true; s.entrada = e.Fecha_entrada; }
-    else if (e.Fecha_salida > s.ultimaSalida) s.ultimaSalida = e.Fecha_salida;
-    estado.set(e.Unidad_Manejo, s);
+  // Potreros madre (ya subdivididos, como el 5 y el 6): no se muestran ni se eligen
+  const madres = new Set(T.Unidades_Manejo.map(u => u.Lote_padre).filter(p => !vacio(p)));
+  // Usos de cada unidad y, de ahí, su estado:
+  // lo que en AppSheet son Estado_pastoreo y Ultima_salida
+  const usos = new Map(), estado = new Map();
+  const validos = T.Pastoreo_Eventos.filter(e => !vacio(e.Fecha_entrada))
+    .sort((a, b) => a.Fecha_entrada.localeCompare(b.Fecha_entrada));
+  for (const u of T.Unidades_Manejo) {
+    const lista = validos.filter(e => e.Unidad_Manejo === u.ID);
+    if (!lista.length) continue;
+    usos.set(u.ID, lista);
+    const s = { ocupado: false, ultimaSalida: '', entrada: '' };
+    for (const e of lista) {
+      if (vacio(e.Fecha_salida)) { s.ocupado = true; s.entrada = e.Fecha_entrada; }
+      else if (e.Fecha_salida > s.ultimaSalida) s.ultimaSalida = e.Fecha_salida;
+    }
+    estado.set(u.ID, s);
   }
 
   // Plan que se reproyecta solo desde la última salida real (doc. sección 5)
@@ -111,7 +120,7 @@ function modelo(snap) {
   const pasoActual = actual && pendientes[0] && pendientes[0].Unidad_Manejo === actual.Unidad_Manejo ? pendientes[0] : null;
   const pasoSiguiente = pasoActual ? pendientes[1] || null : pendientes[0] || null;
 
-  return { unidades, porNombre, rodeo, eventos, abiertos, actual, estado, plan, pasos, pendientes, proy, arranque, pasoActual, pasoSiguiente };
+  return { unidades, porNombre, rodeo, eventos, abiertos, actual, estado, usos, madres, plan, pasos, pendientes, proy, arranque, pasoActual, pasoSiguiente };
 }
 
 function nombreUnidad(M, id) { const u = M.unidades.get(id); return u ? u.Nombre : id; }
@@ -191,15 +200,9 @@ function dibujarLotes(M) {
     else if (enRotacion) estilo = { color: '#fdd835', weight: 2, fillColor: '#fdd835', fillOpacity: 0.06 };
     else estilo = { color: '#e0e0e0', weight: 1.5, fillColor: '#e0e0e0', fillOpacity: 0.05 };
 
-    let texto = `<b>${esc(u.Nombre)}</b>`;
-    if (!vacio(u.Superficie_ha)) texto += ` · ${Number(u.Superficie_ha).toLocaleString('es-AR')} ha`;
-    if (ocupado) texto += `<br>Con vacas desde el ${fmt(est.entrada)} (${plural(dias(est.entrada, hoy), 'día', 'días')})`;
-    else if (est && est.ultimaSalida) texto += `<br>En descanso: ${plural(dias(est.ultimaSalida, hoy), 'día', 'días')} (salida ${fmt(est.ultimaSalida)})`;
-    else if (enRotacion) texto += '<br>Sin pastoreos registrados';
-    const paso = M.pendientes.find(p => p.Unidad_Manejo === u.ID);
-    if (paso && M.proy.get(paso.ID)) texto += `<br>Próximo en el plan: paso ${paso.Orden}, entrada ${fmt(M.proy.get(paso.ID).entrada)}`;
-
-    const pol = L.polygon(l.coords, estilo).bindPopup(texto).addTo(capaLotes);
+    const pol = L.polygon(l.coords, estilo).bindPopup(() => globoPotrero(M, u), {
+      autoPanPaddingTopLeft: [10, 70], autoPanPaddingBottomRight: [10, 250],
+    }).addTo(capaLotes);
     if (/^Lote/.test(u.Nombre)) {
       pol.bindTooltip(u.Nombre.replace(/^Lote /, ''), { permanent: true, direction: 'center', className: 'etiqueta-lote' });
     }
@@ -282,12 +285,146 @@ function dibujarTarjeta(M) {
     h += `<div class="aviso grave"><b>No se guardó un cambio de parcela</b> (${esc(nombreUnidad(M, c.op.nuevo_evento.Unidad_Manejo))}, ${fmt(c.op.fecha)}): ${esc(c.mensaje)}<br><button class="boton" type="button" data-descartar="${esc(c.op.op_id)}">Entendido</button></div>`;
   }
   if (S.demo) h += '<div class="aviso">Modo prueba: los cambios quedan solo en este dispositivo.</div>';
-  h += '<button id="btn-cambio" class="boton principal ancho" type="button">Cambio de parcela</button>';
+  h += '<div class="fila-botones"><button id="btn-tarjeta-estados" class="boton" type="button">Potreros</button><button id="btn-cambio" class="boton principal" type="button">Cambio de parcela</button></div>';
   t.innerHTML = h;
   $('#btn-cambio').onclick = () => abrirCambio();
+  $('#btn-tarjeta-estados').onclick = abrirEstados;
   t.querySelectorAll('[data-descartar]').forEach(b => {
     b.onclick = () => { S.conf = S.conf.filter(c => c.op.op_id !== b.dataset.descartar); persistir(); render(); };
   });
+}
+
+// ---------- Potreros: estado y usos ----------
+/** "13/10 al 19/10/2025"; si cambia el año, las dos fechas completas; abierto: "desde el 21/12/2026". */
+function rango(e) {
+  if (vacio(e.Fecha_salida)) return `desde el ${fmtLargo(e.Fecha_entrada)}`;
+  const mismoAnio = e.Fecha_entrada.slice(0, 4) === e.Fecha_salida.slice(0, 4);
+  return `${mismoAnio ? fmt(e.Fecha_entrada) : fmtLargo(e.Fecha_entrada)} al ${fmtLargo(e.Fecha_salida)}`;
+}
+
+/** Usos de un potrero, del más nuevo al más viejo. En los subdivididos cuentan desde la subdivisión. */
+function usosDe(M, unidad) {
+  const lista = M.usos.get(unidad.ID) || [];
+  const hoy = hoyISO();
+  return lista.map(e => {
+    const previas = lista.filter(o => o !== e && !vacio(o.Fecha_salida) && o.Fecha_entrada < e.Fecha_entrada)
+      .map(o => o.Fecha_salida).filter(f => f <= e.Fecha_entrada).sort();
+    return {
+      e, abierto: vacio(e.Fecha_salida),
+      dias: dias(e.Fecha_entrada, vacio(e.Fecha_salida) ? hoy : e.Fecha_salida),
+      descansoPrevio: previas.length ? dias(previas[previas.length - 1], e.Fecha_entrada) : null,
+    };
+  }).reverse();
+}
+
+function proximaEntrada(M, id) {
+  const paso = M.pendientes.find(p => p.Unidad_Manejo === id && p !== M.pasoActual);
+  const p = paso && M.proy.get(paso.ID);
+  return p ? { orden: paso.Orden, fecha: p.entrada } : null;
+}
+
+/** Línea de estado que comparten el mapa y la ficha. */
+function textoEstado(M, u) {
+  const est = M.estado.get(u.ID), hoy = hoyISO();
+  let h = '';
+  if (est && est.ocupado) h = `Con vacas desde el ${fmt(est.entrada)} (${plural(dias(est.entrada, hoy), 'día', 'días')})`;
+  else if (est && est.ultimaSalida) h = `En descanso: <b>${plural(dias(est.ultimaSalida, hoy), 'día', 'días')}</b> (salida ${fmt(est.ultimaSalida)})`;
+  else if (si(u.En_rotacion) && si(u.Activo)) h = 'Sin pastoreos registrados';
+  const prox = proximaEntrada(M, u.ID);
+  if (prox) {
+    h += `${h ? '<br>' : ''}Próximo en el plan: paso ${prox.orden}, entrada ${fmt(prox.fecha)}`;
+    if (est && !est.ocupado && est.ultimaSalida) h += `, con ${plural(dias(est.ultimaSalida, prox.fecha), 'día', 'días')} de descanso`;
+  }
+  return h;
+}
+
+/** Contenido del globo del mapa: estado, últimos tres usos y botón para verlos todos. */
+function globoPotrero(M, u) {
+  const usos = usosDe(M, u);
+  const div = document.createElement('div');
+  let h = `<b>${esc(u.Nombre)}</b>`;
+  if (!vacio(u.Superficie_ha)) h += ` · ${numero(Number(u.Superficie_ha), 2)} ha`;
+  const estado = textoEstado(M, u);
+  if (estado) h += `<br>${estado}`;
+  if (usos.length) {
+    h += '<div class="globo-usos"><b>Últimos usos</b>' + usos.slice(0, 3).map(x =>
+      `<div>${rango(x.e)} · ${plural(x.dias, 'día', 'días')}</div>`).join('')
+      + '</div><button type="button" class="boton ancho">Ver todos los usos</button>';
+  }
+  div.innerHTML = h;
+  const b = div.querySelector('button');
+  if (b) b.onclick = () => abrirPotrero(u.ID, false);
+  return div;
+}
+
+function abrirEstados() {
+  $('#menu').hidden = true;
+  if (!S.snap) { toast('Todavía no hay datos. Tocá Sincronizar con señal.'); return; }
+  pintarEstados();
+  $('#panel-potreros').hidden = false;
+  $('#pot-cuerpo').scrollTop = 0;
+}
+function cerrarPotreros() { $('#panel-potreros').hidden = true; }
+
+function pintarEstados() {
+  const M = modelo(S.snap), hoy = hoyISO();
+  const filas = [...M.unidades.values()].filter(u => si(u.En_rotacion) && si(u.Activo) && !M.madres.has(u.ID)).map(u => {
+    const est = M.estado.get(u.ID) || {};
+    return { u, est, descanso: !est.ocupado && est.ultimaSalida ? dias(est.ultimaSalida, hoy) : null, prox: proximaEntrada(M, u.ID) };
+  });
+  const porNombre = (a, b) => a.u.Nombre.localeCompare(b.u.Nombre, 'es', { numeric: true });
+  const ocupados = filas.filter(f => f.est.ocupado).sort(porNombre);
+  const descansando = filas.filter(f => f.descanso !== null).sort((a, b) => b.descanso - a.descanso || porNombre(a, b));
+  const sinUsos = filas.filter(f => !f.est.ocupado && f.descanso === null).sort(porNombre);
+
+  const fila = (f, detalle, valor, clase = '') => `<button type="button" class="pot-fila ${clase}" data-id="${esc(f.u.ID)}">
+    <span><b>${esc(f.u.Nombre)}</b><small>${[`${numero(Number(f.u.Superficie_ha) || 0, 2)} ha`, ...detalle].join(' · ')}</small></span>
+    <span class="pot-valor">${valor}</span></button>`;
+  const vuelve = f => (f.prox ? [`entra ${fmt(f.prox.fecha)}`] : []);
+  let h = '<h2 id="pot-titulo">Estado de los potreros</h2><p class="nota">Tocá un potrero para ver sus usos.</p>';
+  if (ocupados.length) h += '<h3>Con vacas</h3>' + ocupados.map(f => fila(f, [`desde el ${fmt(f.est.entrada)}`], plural(dias(f.est.entrada, hoy), 'día', 'días'), 'ocupado')).join('');
+  if (descansando.length) h += '<h3>En descanso</h3>' + descansando.map(f => fila(f, [`salida ${fmt(f.est.ultimaSalida)}`, ...vuelve(f)], plural(f.descanso, 'día', 'días'))).join('');
+  if (sinUsos.length) h += '<h3>Sin pastoreos registrados</h3>' + sinUsos.map(f => fila(f, vuelve(f), '—')).join('');
+  h += '<button id="pot-cerrar" class="boton ancho" type="button">Cerrar</button>';
+  const c = $('#pot-cuerpo');
+  c.innerHTML = h;
+  c.querySelectorAll('[data-id]').forEach(b => { b.onclick = () => abrirPotrero(b.dataset.id, true); });
+  $('#pot-cerrar').onclick = cerrarPotreros;
+}
+
+function abrirPotrero(id, desdeLista) {
+  const M = modelo(S.snap), u = M.unidades.get(id), usos = usosDe(M, u);
+  let h = `<h2 id="pot-titulo">${esc(u.Nombre)}${vacio(u.Superficie_ha) ? '' : ` · ${numero(Number(u.Superficie_ha), 2)} ha`}</h2><div class="caja">${textoEstado(M, u) || 'Sin datos de pastoreo'}</div>`;
+
+  const desde = sumarDias(hoyISO(), -365);
+  const anio = usos.filter(x => x.e.Fecha_entrada >= desde);
+  if (anio.length) {
+    const desc = anio.map(x => x.descansoPrevio).filter(d => d !== null);
+    h += `<p class="nota">Últimos 12 meses: <b>${plural(anio.length, 'uso', 'usos')}</b> · <b>${plural(anio.reduce((t, x) => t + x.dias, 0), 'día', 'días')}</b> con vacas${desc.length ? ` · descanso promedio <b>${plural(Math.round(desc.reduce((a, b) => a + b, 0) / desc.length), 'día', 'días')}</b>` : ''}</p>`;
+  }
+  h += `<h3>Usos (${usos.length})</h3>`;
+  h += usos.map(({ e, abierto, dias: n, descansoPrevio }) => {
+    const datos = [];
+    if (!vacio(e.Cabezas)) datos.push(`${numero(Number(e.Cabezas))} cabezas`);
+    if (descansoPrevio !== null) datos.push(`venía de ${plural(descansoPrevio, 'día', 'días')} de descanso`);
+    if (!vacio(e.Forraje_entrada_kgMS_ha)) datos.push(`forraje a la entrada ${numero(Number(e.Forraje_entrada_kgMS_ha))} kg MS/ha`);
+    if (!vacio(e.Remanente_kgMS_ha)) datos.push(`remanente ${numero(Number(e.Remanente_kgMS_ha))} kg MS/ha`);
+    if (!vacio(e.Altura_entrada_cm)) datos.push(`altura a la entrada ${numero(Number(e.Altura_entrada_cm), 1)} cm`);
+    if (!vacio(e.Altura_salida_cm)) datos.push(`altura a la salida ${numero(Number(e.Altura_salida_cm), 1)} cm`);
+    if (!vacio(e.Agua_disponible) && !si(e.Agua_disponible)) datos.push('sin agua');
+    const desvio = !vacio(e.Desvio_plan) && !/^seg/i.test(e.Desvio_plan)
+      ? `<p class="nota desvio">${esc(e.Desvio_plan)}${vacio(e.Motivo_desvio) ? '' : ': ' + esc(e.Motivo_desvio)}</p>` : '';
+    return `<div class="uso${abierto ? ' abierto' : ''}"><div class="uso-cabeza"><b>${rango(e)}</b><b>${plural(n, 'día', 'días')}</b></div>
+      ${datos.length ? `<p class="nota">${esc(datos.join(' · '))}</p>` : ''}${desvio}
+      ${vacio(e.Observaciones) ? '' : `<p class="nota obs">${esc(e.Observaciones)}</p>`}</div>`;
+  }).join('') || '<p class="nota">Todavía no hay pastoreos registrados en este potrero.</p>';
+  h += `<div class="fila-botones">${desdeLista ? '<button id="pot-volver" class="boton" type="button">Volver</button>' : ''}<button id="pot-cerrar" class="boton principal" type="button">Cerrar</button></div>`;
+  const c = $('#pot-cuerpo');
+  c.innerHTML = h;
+  $('#panel-potreros').hidden = false;
+  c.scrollTop = 0;
+  if (desdeLista) $('#pot-volver').onclick = () => { pintarEstados(); c.scrollTop = 0; };
+  $('#pot-cerrar').onclick = cerrarPotreros;
 }
 
 // ---------- Cambio de parcela ----------
@@ -318,10 +455,8 @@ function pintarFormulario() {
   const M = CP.M;
   const c = $('#cp-cuerpo');
   const rotacion = [...M.unidades.values()]
-    .filter(u => si(u.En_rotacion) && si(u.Activo) && (!M.actual || u.ID !== M.actual.Unidad_Manejo))
+    .filter(u => si(u.En_rotacion) && si(u.Activo) && !M.madres.has(u.ID) && (!M.actual || u.ID !== M.actual.Unidad_Manejo))
     .sort((a, b) => a.Nombre.localeCompare(b.Nombre, 'es', { numeric: true }));
-  // Lotes subdivididos (5 y 6): se pueden elegir enteros, pero se aclara
-  const padres = new Set([...M.unidades.values()].map(u => u.Lote_padre).filter(p => !vacio(p)));
   let h = '<h2 id="cp-titulo">Cambio de parcela</h2>';
   if (M.actual) {
     h += `<div class="caja">Salen de <b>${esc(nombreUnidad(M, M.actual.Unidad_Manejo))}</b> · entraron el ${fmt(M.actual.Fecha_entrada)}</div>`;
@@ -335,8 +470,7 @@ function pintarFormulario() {
       <option value="">Elegí el potrero…</option>
       ${rotacion.map(u => {
         const plan = M.pasoSiguiente && M.pasoSiguiente.Unidad_Manejo === u.ID ? ' — según el plan' : '';
-        const entero = padres.has(u.ID) ? ' (entero)' : '';
-        return `<option value="${esc(u.ID)}" ${u.ID === CP.unidad ? 'selected' : ''}>${esc(u.Nombre)}${entero}${plan}</option>`;
+        return `<option value="${esc(u.ID)}" ${u.ID === CP.unidad ? 'selected' : ''}>${esc(u.Nombre)}${plan}</option>`;
       }).join('')}
     </select>
     <p id="cp-plan" class="nota"></p>
@@ -722,6 +856,7 @@ function iniciar() {
   $('#btn-sync').onclick = () => sincronizar(true);
   $('#btn-menu').onclick = () => { $('#menu').hidden = !$('#menu').hidden; };
   $('#btn-economia').onclick = abrirEconomia;
+  $('#btn-estados').onclick = abrirEstados;
   $('#mapa').addEventListener('click', () => { $('#menu').hidden = true; });
   $('#btn-salir').onclick = () => {
     if (S.pend.length && !confirm(`Hay ${plural(S.pend.length, 'cambio', 'cambios')} sin enviar. Si cerrás sesión se pierden. ¿Cerrar igual?`)) return;
