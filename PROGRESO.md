@@ -59,3 +59,5 @@
 - v0.4.1: la app se actualiza sola (antes había que cerrarla y abrirla dos veces, y no avisaba).
 - Plan reordenado por Emiliano en la planilla: 5.3 al final (orden 32), 6.2 en el 22, y 10 días para el 6.1 y 4 para el 6.2.
 - v0.5.0: sección **Plan de pastoreo** (solo lectura).
+- v0.5.1: el botón "atrás" del celular cierra la última vista (ficha → lista → mapa) en vez de salir de la app. Toda vista
+  nueva tiene que abrirse con `abrirVista()` y cerrarse con `cerrarVista()`.

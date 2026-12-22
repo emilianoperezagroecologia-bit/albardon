@@ -295,6 +295,48 @@ function dibujarTarjeta(M) {
   });
 }
 
+// ---------- Botón "atrás" del celular ----------
+// Cada vista abierta es un paso del historial: "atrás" cierra la última y recién desde el mapa sale de la app.
+const vistas = []; // para cada vista abierta, la función que la deshace
+let volviendo = false, globoAbierto = false;
+
+/** Se llama al abrir una vista, siempre desde un toque: Android ignora los pasos agregados sin un toque. */
+function abrirVista(deshacer) {
+  const menu = vistas.indexOf(ocultarMenu);
+  if (menu >= 0) { ocultarMenu(); vistas[menu] = deshacer; return; } // la vista ocupa el lugar del menú
+  vistas.push(deshacer);
+  history.pushState({ vistas: vistas.length }, '');
+}
+/** Cierra vistas hasta dejar `nivel` abiertas y acomoda el historial. */
+function volverA(nivel) {
+  const n = vistas.length - nivel;
+  if (n <= 0) return;
+  while (vistas.length > nivel) vistas.pop()();
+  volviendo = true;
+  history.go(-n);
+}
+/** Cierra una vista y todo lo que se haya abierto encima. */
+function cerrarVista(deshacer) { const i = vistas.indexOf(deshacer); if (i >= 0) volverA(i); }
+
+function ocultarMenu() { $('#menu').hidden = true; }
+function cerrarMenu() { cerrarVista(ocultarMenu); }
+function cerrarGlobo() { mapa.closePopup(); }
+/** El globo del mapa también se cierra solo (al tocar afuera o al redibujar): saca su paso del historial. */
+function soltarGlobo() {
+  if (!volviendo && !globoAbierto && vistas[vistas.length - 1] === cerrarGlobo) cerrarVista(cerrarGlobo);
+}
+function iniciarAtras() {
+  if (history.state && history.state.vistas) history.go(-history.state.vistas); // pasos de antes de recargar
+  window.addEventListener('popstate', e => {
+    volviendo = false;
+    const nivel = (e.state && e.state.vistas) || 0;
+    while (vistas.length > nivel) vistas.pop()();
+    soltarGlobo();
+  });
+  mapa.on('popupopen', () => { globoAbierto = true; if (!vistas.includes(cerrarGlobo)) abrirVista(cerrarGlobo); });
+  mapa.on('popupclose', () => { globoAbierto = false; setTimeout(soltarGlobo, 0); });
+}
+
 // ---------- Potreros: estado y usos ----------
 /** "13/10 al 19/10/2025"; si cambia el año, las dos fechas completas; abierto: "desde el 21/12/2026". */
 function rango(e) {
@@ -359,13 +401,14 @@ function globoPotrero(M, u) {
 }
 
 function abrirEstados() {
-  $('#menu').hidden = true;
-  if (!S.snap) { toast('Todavía no hay datos. Tocá Sincronizar con señal.'); return; }
+  if (!S.snap) { cerrarMenu(); toast('Todavía no hay datos. Tocá Sincronizar con señal.'); return; }
   pintarEstados();
   $('#panel-potreros').hidden = false;
   $('#pot-cuerpo').scrollTop = 0;
+  abrirVista(ocultarPotreros);
 }
-function cerrarPotreros() { $('#panel-potreros').hidden = true; }
+function ocultarPotreros() { $('#panel-potreros').hidden = true; }
+function cerrarPotreros() { cerrarVista(ocultarPotreros); }
 
 function pintarEstados() {
   const M = modelo(S.snap), hoy = hoyISO();
@@ -421,21 +464,22 @@ function abrirPotrero(id, volver) {
       ${vacio(e.Observaciones) ? '' : `<p class="nota obs">${esc(e.Observaciones)}</p>`}</div>`;
   }).join('') || '<p class="nota">Todavía no hay pastoreos registrados en este potrero.</p>';
   h += `<div class="fila-botones">${volver ? '<button id="pot-volver" class="boton" type="button">Volver</button>' : ''}<button id="pot-cerrar" class="boton principal" type="button">Cerrar</button></div>`;
-  const c = $('#pot-cuerpo');
+  const c = $('#pot-cuerpo'), antes = c.scrollTop;
   c.innerHTML = h;
   $('#panel-potreros').hidden = false;
   c.scrollTop = 0;
-  if (volver) $('#pot-volver').onclick = () => { volver(); c.scrollTop = 0; };
+  if (volver) $('#pot-volver').onclick = () => volverA(vistas.length - 1);
+  abrirVista(volver ? () => { volver(); c.scrollTop = antes; } : ocultarPotreros);
   $('#pot-cerrar').onclick = cerrarPotreros;
 }
 
 // ---------- Plan de pastoreo ----------
 function abrirPlan() {
-  $('#menu').hidden = true;
-  if (!S.snap) { toast('Todavía no hay datos. Tocá Sincronizar con señal.'); return; }
+  if (!S.snap) { cerrarMenu(); toast('Todavía no hay datos. Tocá Sincronizar con señal.'); return; }
   pintarPlan();
   $('#panel-potreros').hidden = false;
   $('#pot-cuerpo').scrollTop = 0;
+  abrirVista(ocultarPotreros);
 }
 
 /** Pasos que faltan, con el descanso que va a tener cada potrero al entrar (si se repite, cuenta desde su paso anterior). */
@@ -510,8 +554,10 @@ function abrirCambio() {
   };
   pintarFormulario();
   $('#panel-cambio').hidden = false;
+  abrirVista(ocultarCambio);
 }
-function cerrarCambio() { $('#panel-cambio').hidden = true; CP = null; if (window.speechSynthesis) speechSynthesis.cancel(); }
+function ocultarCambio() { $('#panel-cambio').hidden = true; CP = null; if (window.speechSynthesis) speechSynthesis.cancel(); }
+function cerrarCambio() { cerrarVista(ocultarCambio); }
 
 function segunPlan() { return CP.M.pasoSiguiente && CP.unidad === CP.M.pasoSiguiente.Unidad_Manejo; }
 
@@ -646,8 +692,9 @@ function pintarResumen() {
       <button type="button" class="boton principal" id="cp-guardar">Guardar</button>
     </div>`;
   $('#cp-leer').onclick = () => leerEnVozAlta($('#cp-cuerpo').querySelector('ol').innerText + ' ' + ($('#cp-cuerpo').querySelector('.nota')?.innerText || ''));
-  $('#cp-volver').onclick = pintarFormulario;
+  $('#cp-volver').onclick = () => volverA(vistas.length - 1);
   $('#cp-guardar').onclick = () => guardarCambio(desvio);
+  abrirVista(pintarFormulario);
 }
 
 function guardarCambio(desvio) {
@@ -730,11 +777,12 @@ function esResultado(concepto) { return /^(margen|resultado)/i.test(concepto); }
 function titular(t) { return t.replace(/^[A-ZÁÉÍÓÚÑ ]{4,}/, m => m.charAt(0) + m.slice(1).toLowerCase()); }
 
 function abrirEconomia() {
-  $('#menu').hidden = true;
   pintarEconomia();
   $('#panel-economia').hidden = false;
+  abrirVista(ocultarEconomia);
 }
-function cerrarEconomia() {
+function cerrarEconomia() { cerrarVista(ocultarEconomia); }
+function ocultarEconomia() {
   $('#panel-economia').hidden = true;
   if (window.speechSynthesis) speechSynthesis.cancel();
 }
@@ -929,7 +977,7 @@ function vigilarVersion() {
   const buscar = () => { if (registro) registro.update().catch(() => { /* sin señal */ }); };
   // No recargar mientras se está cargando o leyendo algo
   const ocupada = () => S.sincronizando || $('#login-codigo').value !== ''
-    || ['#panel-cambio', '#panel-economia', '#panel-potreros'].some(p => !$(p).hidden);
+    || vistas.length > 0;
   const recargar = () => { if (!ocupada()) { clearInterval(espera); location.reload(); } };
   sw.addEventListener('controllerchange', () => {
     if (!yaInstalada || espera) return;
@@ -944,12 +992,13 @@ function vigilarVersion() {
 
 function iniciar() {
   iniciarMapa();
+  iniciarAtras();
   $('#btn-sync').onclick = () => sincronizar(true);
-  $('#btn-menu').onclick = () => { $('#menu').hidden = !$('#menu').hidden; };
+  $('#btn-menu').onclick = () => { if ($('#menu').hidden) { abrirVista(ocultarMenu); $('#menu').hidden = false; } else cerrarMenu(); };
   $('#btn-economia').onclick = abrirEconomia;
   $('#btn-estados').onclick = abrirEstados;
   $('#btn-plan').onclick = abrirPlan;
-  $('#mapa').addEventListener('click', () => { $('#menu').hidden = true; });
+  $('#mapa').addEventListener('click', cerrarMenu);
   $('#btn-salir').onclick = () => {
     if (S.pend.length && !confirm(`Hay ${plural(S.pend.length, 'cambio', 'cambios')} sin enviar. Si cerrás sesión se pierden. ¿Cerrar igual?`)) return;
     localStorage.clear();

@@ -1,5 +1,5 @@
 // Service worker: hace que la app abra sin señal y guarda la imagen satelital ya vista.
-const APP = 'alb-app-v11';
+const APP = 'alb-app-v12';
 const TESELAS = 'alb-teselas';
 const MAX_TESELAS = 4000;
 const ARCHIVOS = [
