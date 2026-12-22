@@ -21,6 +21,10 @@ Hoja de Google **Albardon_Produccion**, la misma que AppSheet, así que las dos 
   por fuerza mayor o por decisión de manejo, y el motivo. Antes de guardar muestra un resumen que se
   puede escuchar en voz alta. Observaciones con dictado.
 
+- **Economía** (menú ☰): resultado del ciclo, detalle de costos, indicadores y precios usados, en US$/ha,
+  $/ha o $ total. Es solo consulta: los números salen de otra planilla de Google, y la app no los
+  recalcula. También se ve sin señal, con los datos de la última sincronización.
+
 ## Cómo está armada
 
 | Archivo | Qué es |
@@ -48,6 +52,14 @@ reproyecta solo).
 - **Conflictos:** si al sincronizar el pastoreo que se quería cerrar ya está cerrado en la planilla
   (otra persona cargó el cambio), no se escribe nada y la app avisa.
 - Todo lo que llega de la app queda anotado en la hoja `App_Registro`.
+
+### Planilla económica
+
+- `Code.gs` la abre por su id (`ECONOMIA_ID`) y lee las pestañas `MB` y `Costos Directos`. Busca por el
+  texto de la columna A: se pueden insertar filas, pero no cambiar los títulos de los bloques.
+- En este repositorio `ECONOMIA_ID` queda vacío. El id real está en `dev/economia-id.txt` (no se sube) y
+  va solo en la copia pegada en Apps Script.
+- Si esa planilla falla, el aviso aparece en la pantalla Economía y el resto de la app sigue igual.
 
 ## Instalación
 

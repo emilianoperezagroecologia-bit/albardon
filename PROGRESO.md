@@ -43,3 +43,10 @@
 - Usarla con varios productores (asesoramiento privado): pasar a **una sola app para varios campos**
   (cada código de acceso lleva a su campo y su planilla; polígonos del mapa leídos de la planilla).
   Se retoma cuando haya un campo concreto para sumar.
+
+## Economía (22/12)
+
+- Hecha la pantalla (v0.3.0) y la lectura en `Code.gs`, probadas en la computadora con una copia local.
+- Falta: pasar el Excel a hoja de Google, poner su id en `ECONOMIA_ID`, volver a pegar `Code.gs` e
+  implementar una **versión nueva**.
+- Más adelante: cargar gastos y ventas desde el celular.

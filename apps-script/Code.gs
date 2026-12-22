@@ -17,6 +17,9 @@ const HOJA_REGISTRO = 'App_Registro';
 const TABLAS = ['Unidades_Manejo', 'Rodeos', 'Personas', 'Pastoreo_Eventos', 'Pastoreo_Plan', 'Pastoreo_Plan_Detalle'];
 // Columnas que no viajan al celular
 const COLUMNAS_PRIVADAS = { Personas: ['Email', 'Telefono'] };
+// Id de la planilla económica (hoja de Google). Vacío = la app no muestra datos en Economía.
+// En el repositorio queda vacío; el id va solo en la copia pegada en Apps Script.
+const ECONOMIA_ID = '';
 
 // ---------- Entrada ----------
 
@@ -110,7 +113,7 @@ function leerDatos() {
       return o;
     });
   }
-  return { generado: new Date().toISOString(), tablas: tablas };
+  return { generado: new Date().toISOString(), tablas: tablas, economia: leerEconomia() };
 }
 
 /** Devuelve { columnas: {nombre: índice}, filas: [{fila, obj}] } sin las filas vacías. */
@@ -128,6 +131,73 @@ function leerHoja(hoja) {
     filas.push({ fila: r + 1, obj: obj });
   }
   return { hoja: hoja, columnas: columnas, filas: filas };
+}
+
+// ---------- Economía (planilla aparte) ----------
+
+/** Lee la planilla económica. Si falla, avisa en la pantalla Economía y el resto de la app sigue igual. */
+function leerEconomia() {
+  if (!ECONOMIA_ID) return null;
+  try {
+    const ss = SpreadsheetApp.openById(ECONOMIA_ID);
+    const valores = nombre => {
+      const hoja = ss.getSheetByName(nombre);
+      if (!hoja) throw new Error('Falta la pestaña "' + nombre + '" en la planilla económica');
+      return hoja.getDataRange().getValues();
+    };
+    return armarEconomia(valores('MB'), valores('Costos Directos'));
+  } catch (err) {
+    return { error: String((err && err.message) || err) };
+  }
+}
+
+/**
+ * Pasa las pestañas "MB" y "Costos Directos" a datos para la app. No calcula nada: los números son
+ * los de la planilla. Busca por el texto de la columna A, así se pueden insertar filas sin romperlo.
+ */
+function armarEconomia(mb, costos) {
+  const txt = v => String(v === null || v === undefined ? '' : v).trim();
+  const esNum = v => typeof v === 'number' && isFinite(v);
+  const buscar = (filas, re) => filas.findIndex(f => re.test(txt(f[0])));
+
+  const titulo = txt(mb[0][0]);
+  const filaSup = mb[buscar(mb, /^superficie ganadera/i)] || [];
+  const iInd = buscar(mb, /^indicadores/i);
+
+  const resultado = mb.filter(f => txt(f[0]) && esNum(f[1]) && esNum(f[5]))
+    .map(f => ({ concepto: txt(f[0]), pesos: f[1], pesosHa: f[2], usd: f[4], usdHa: f[5] }));
+  if (!resultado.length) throw new Error('No se encontraron los resultados en la pestaña "MB"');
+  const filaCambio = mb.find(f => txt(f[0]) && esNum(f[1]) && esNum(f[5]));
+
+  const debajo = iInd < 0 ? [] : mb.slice(iInd + 1);
+  const indicadores = debajo.filter(f => txt(f[0]) && esNum(f[2]))
+    .map(f => ({ nombre: txt(f[0]), valor: f[2], unidad: txt(f[3]) }));
+  const notas = debajo.filter(f => txt(f[0]) && f.slice(1).every(v => txt(v) === '')).map(f => txt(f[0]));
+
+  const iEgr = buscar(costos, /^egresos del ciclo/i);
+  const iTot = buscar(costos, /^total egresos/i);
+  const egresos = iEgr < 0 || iTot < 0 ? [] : costos.slice(iEgr + 1, iTot)
+    .filter(f => txt(f[0]) && esNum(f[5]) && !/^(sub)?total/i.test(txt(f[0])))
+    .map(f => ({ concepto: txt(f[0]), pesos: f[5] }));
+
+  const iEsc = buscar(costos, /^escenario de precios/i);
+  let escenario = '', precios = [];
+  if (iEsc >= 0) {
+    const bloque = costos.slice(iEsc + 1);
+    const uso = bloque.find(f => /^criterio en uso/i.test(txt(f[0])));
+    escenario = uso ? txt(uso[3]) : '';
+    const encabezado = bloque.find(f => /^par[aá]metro/i.test(txt(f[0]))) || [];
+    escenario = encabezado.map(txt).find(t => escenario && t.toLowerCase().indexOf(escenario.toLowerCase()) === 0) || escenario;
+    precios = bloque.filter(f => txt(f[0]) && esNum(f[3])).map(f => ({ nombre: txt(f[0]), valor: f[3] }));
+  }
+
+  return {
+    ciclo: (titulo.match(/ciclo\s+(.+)$/i) || [])[1] || '',
+    superficie: esNum(filaSup[1]) ? filaSup[1] : null,
+    cambio: filaCambio && esNum(filaCambio[3]) ? filaCambio[3] : null,
+    escenario: escenario, precios: precios,
+    resultado: resultado, egresos: egresos, indicadores: indicadores, notas: notas,
+  };
 }
 
 // ---------- Escritura ----------

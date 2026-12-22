@@ -513,6 +513,81 @@ function dictar(campo, boton) {
   try { rec.start(); } catch (e) { boton.classList.remove('grabando'); }
 }
 
+// ---------- Economía (solo consulta: los números son los de la planilla económica) ----------
+const UNIDADES_ECO = [['usdHa', 'US$/ha'], ['pesosHa', '$/ha'], ['pesos', '$ total']];
+let unidadEco = 'usdHa';
+
+function numero(n, dec = 0) {
+  return (n < 0 ? '−' : '') + Math.abs(n).toLocaleString('es-AR', { maximumFractionDigits: dec });
+}
+/** Lleva un total en pesos a la unidad elegida. */
+function enUnidad(E, pesos) {
+  if (unidadEco === 'pesos') return pesos;
+  if (!E.superficie || (unidadEco === 'usdHa' && !E.cambio)) return null;
+  return pesos / E.superficie / (unidadEco === 'usdHa' ? E.cambio : 1);
+}
+function esResta(concepto) { return /^(egresos|arrendamiento|amortizaci)/i.test(concepto); }
+function esResultado(concepto) { return /^(margen|resultado)/i.test(concepto); }
+/** "MARGEN BRUTO (sin arrendamiento)" → "Margen bruto (sin arrendamiento)" */
+function titular(t) { return t.replace(/^[A-ZÁÉÍÓÚÑ ]{4,}/, m => m.charAt(0) + m.slice(1).toLowerCase()); }
+
+function abrirEconomia() {
+  $('#menu').hidden = true;
+  pintarEconomia();
+  $('#panel-economia').hidden = false;
+}
+function cerrarEconomia() {
+  $('#panel-economia').hidden = true;
+  if (window.speechSynthesis) speechSynthesis.cancel();
+}
+
+function pintarEconomia() {
+  const E = S.snap && S.snap.economia;
+  const cuerpo = $('#eco-cuerpo');
+  const cerrar = '<button id="eco-cerrar" class="boton ancho" type="button">Cerrar</button>';
+  if (!E || E.error) {
+    cuerpo.innerHTML = `<h2 id="eco-titulo">Economía</h2>
+      ${E ? `<div class="aviso grave">No se pudo leer la planilla económica: ${esc(E.error)}</div>`
+        : '<p class="nota">Todavía no hay datos económicos en este dispositivo. Tocá Sincronizar con señal.</p>'}${cerrar}`;
+    $('#eco-cerrar').onclick = cerrarEconomia;
+    return;
+  }
+  const etiqueta = UNIDADES_ECO.find(u => u[0] === unidadEco)[1];
+  const valor = v => (v === null || v === undefined ? '—' : numero(v));
+  const fila = (nombre, v, clase = '') => `<div class="eco-fila ${clase}"><span>${esc(nombre)}</span><b>${v}</b></div>`;
+
+  let h = `<h2 id="eco-titulo">Economía</h2>
+    <p class="nota">${E.ciclo ? `Ciclo ${esc(E.ciclo)}` : ''}${E.superficie ? ` · ${numero(E.superficie, 1)} ha` : ''}${E.escenario ? ` · precios de ${esc(E.escenario)}` : ''}</p>
+    <div class="opciones eco-unidad">${UNIDADES_ECO.map(u => `<button type="button" data-v="${u[0]}" aria-pressed="${u[0] === unidadEco}">${u[1]}</button>`).join('')}</div>
+    <h3>Resultado en ${etiqueta}</h3>`;
+  h += E.resultado.map(r => {
+    const v = r[unidadEco];
+    if (esResultado(r.concepto)) return fila(titular(r.concepto), valor(v), 'total' + (v < 0 ? ' negativo' : ''));
+    return fila(r.concepto, valor(esResta(r.concepto) ? -v : v));
+  }).join('');
+  if (E.egresos.length) h += `<h3>Detalle de costos en ${etiqueta}</h3>` + E.egresos.map(e => fila(e.concepto, valor(enUnidad(E, e.pesos)))).join('');
+  if (E.indicadores.length) {
+    h += '<h3>Indicadores físicos</h3>' + E.indicadores.map(i =>
+      fila(i.nombre, i.unidad === '%' ? `${numero(i.valor * 100, 1)} %` : `${numero(i.valor, i.valor < 10 ? 2 : 1)} ${esc(i.unidad)}`)).join('');
+  }
+  if (E.precios.length) h += `<h3>Precios usados</h3>` + E.precios.map(p => fila(p.nombre, '$ ' + numero(p.valor, 0))).join('');
+  h += E.notas.map(n => `<p class="nota">${esc(n)}</p>`).join('');
+  h += `<div class="fila-botones"><button id="eco-leer" class="boton" type="button">🔊 Leer en voz alta</button>
+    <button id="eco-cerrar" class="boton principal" type="button">Cerrar</button></div>`;
+  cuerpo.innerHTML = h;
+  cuerpo.querySelectorAll('.eco-unidad button').forEach(b => { b.onclick = () => { unidadEco = b.dataset.v; pintarEconomia(); }; });
+  $('#eco-leer').onclick = () => leerEnVozAlta(textoEconomia(E));
+  $('#eco-cerrar').onclick = cerrarEconomia;
+}
+
+function textoEconomia(E) {
+  const u = { usdHa: 'dólares por hectárea', pesosHa: 'pesos por hectárea', pesos: 'pesos' }[unidadEco];
+  return `Ciclo ${E.ciclo}. ` + E.resultado.map(r => {
+    const v = Math.round(r[unidadEco]);
+    return `${titular(r.concepto)}: ${v < 0 ? 'menos ' : ''}${Math.abs(v).toLocaleString('es-AR')} ${u}.`;
+  }).join(' ');
+}
+
 // ---------- Sincronización ----------
 async function api(accion, extra = {}) {
   const ctrl = new AbortController();
@@ -646,6 +721,7 @@ function iniciar() {
   iniciarMapa();
   $('#btn-sync').onclick = () => sincronizar(true);
   $('#btn-menu').onclick = () => { $('#menu').hidden = !$('#menu').hidden; };
+  $('#btn-economia').onclick = abrirEconomia;
   $('#mapa').addEventListener('click', () => { $('#menu').hidden = true; });
   $('#btn-salir').onclick = () => {
     if (S.pend.length && !confirm(`Hay ${plural(S.pend.length, 'cambio', 'cambios')} sin enviar. Si cerrás sesión se pierden. ¿Cerrar igual?`)) return;
