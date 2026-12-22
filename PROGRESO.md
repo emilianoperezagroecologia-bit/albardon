@@ -65,5 +65,6 @@
   planilla; mientras tanto el botón no aparece. Probado con `dev/prueba-plan.js`.
 - 22/12: script con `editar_plan` implementado en la planilla; el botón *Editar plan* ya aparece en el celular de Emiliano.
   Primera edición real (nota de prueba en el Lote 3) verificada en la planilla: solo cambió eso y la numeración.
-- La planilla tiene la zona horaria del Pacífico: la hora de App_Registro sale 5 h atrasada. Las fechas de pastoreo no se
-  afectan (se leen y escriben con la misma zona).
+- La planilla tenía la zona horaria del Pacífico (App_Registro salía 5 h atrasado). Corregida el 22/12 a São Paulo, GMT-3;
+  el primer registro quedó con la hora vieja. Las fechas de pastoreo no se
+  afectaron.
