@@ -851,6 +851,33 @@ function render() {
   dibujarTarjeta(M);
 }
 
+// ---------- Actualización de la app ----------
+/** Busca versiones nuevas al abrir, al volver a la app y al recuperar señal, y se recarga sola. */
+function vigilarVersion() {
+  if (leerLS('alb.version', null) !== CONFIG.VERSION) {
+    if (leerLS('alb.version', null)) toast(`App actualizada a la versión ${CONFIG.VERSION}`);
+    guardarLS('alb.version', CONFIG.VERSION);
+  }
+  if (!('serviceWorker' in navigator) || location.protocol === 'file:') return;
+  const sw = navigator.serviceWorker;
+  const yaInstalada = !!sw.controller; // la primera instalación no necesita recargar
+  let registro = null, espera = null;
+  const buscar = () => { if (registro) registro.update().catch(() => { /* sin señal */ }); };
+  // No recargar mientras se está cargando o leyendo algo
+  const ocupada = () => S.sincronizando || $('#login-codigo').value !== ''
+    || ['#panel-cambio', '#panel-economia', '#panel-potreros'].some(p => !$(p).hidden);
+  const recargar = () => { if (!ocupada()) { clearInterval(espera); location.reload(); } };
+  sw.addEventListener('controllerchange', () => {
+    if (!yaInstalada || espera) return;
+    espera = setInterval(recargar, 2000);
+    recargar();
+  });
+  sw.register('sw.js').then(r => { registro = r; }).catch(e => console.warn('Service worker', e));
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) buscar(); });
+  window.addEventListener('online', buscar);
+  $('#btn-sync').addEventListener('click', buscar);
+}
+
 function iniciar() {
   iniciarMapa();
   $('#btn-sync').onclick = () => sincronizar(true);
@@ -868,8 +895,6 @@ function iniciar() {
   render();
   if (!S.demo && !S.user) mostrarLogin();
   else sincronizar();
-  if ('serviceWorker' in navigator && location.protocol !== 'file:') {
-    navigator.serviceWorker.register('sw.js').catch(e => console.warn('Service worker', e));
-  }
+  vigilarVersion();
 }
 iniciar();

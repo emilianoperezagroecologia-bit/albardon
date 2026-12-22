@@ -56,3 +56,4 @@
 - v0.4.0: sección **Estado de los potreros** y usos de cada lote desde el mapa.
 - Decisión de Emiliano: los potreros madre 5 y 6 no aparecen en ninguna lista y no se cuentan sus usos ni
   descansos anteriores a la subdivisión.
+- v0.4.1: la app se actualiza sola (antes había que cerrarla y abrirla dos veces, y no avisaba).

@@ -78,4 +78,6 @@ reproyecta solo).
 Cada vez que se cambie `Code.gs`: Implementar → Gestionar implementaciones → editar → Versión nueva
 (así la URL no cambia).
 
-Cada vez que se cambie la app: subir `CONFIG.VERSION` en `js/config.js` y `APP` en `sw.js`.
+Cada vez que se cambie la app hay que subir `CONFIG.VERSION` en `js/config.js` **y** `APP` en `sw.js`: sin eso los
+celulares no reciben el cambio. Con señal, la app busca versiones nuevas al abrir, al volver a ella y al tocar
+*Sincronizar*; baja la versión completa y se recarga sola cuando no hay ningún panel abierto.

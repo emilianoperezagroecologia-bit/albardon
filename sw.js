@@ -1,5 +1,5 @@
 // Service worker: hace que la app abra sin señal y guarda la imagen satelital ya vista.
-const APP = 'alb-app-v9';
+const APP = 'alb-app-v10';
 const TESELAS = 'alb-teselas';
 const MAX_TESELAS = 4000;
 const ARCHIVOS = [
@@ -9,8 +9,16 @@ const ARCHIVOS = [
   'https://unpkg.com/leaflet@1.9.4/dist/leaflet.js',
 ];
 
+// Baja la versión completa de una vez, salteando las copias viejas del navegador y de GitHub.
+// Si falta algún archivo no se instala: nunca se mezclan archivos de dos versiones.
+async function bajar(archivo) {
+  const propio = !archivo.startsWith('http');
+  const r = await fetch(propio ? `${archivo}?v=${APP}` : archivo, { cache: 'reload' });
+  if (!r.ok) throw new Error(`${archivo}: HTTP ${r.status}`);
+  await (await caches.open(APP)).put(archivo, r);
+}
 self.addEventListener('install', e => {
-  e.waitUntil(caches.open(APP).then(c => c.addAll(ARCHIVOS)).then(() => self.skipWaiting()));
+  e.waitUntil(Promise.all(ARCHIVOS.map(bajar)).then(() => self.skipWaiting()));
 });
 
 self.addEventListener('activate', e => {
@@ -31,13 +39,12 @@ self.addEventListener('fetch', e => {
   e.respondWith(archivoApp(req));
 });
 
-// Archivos de la app: responde con lo guardado y actualiza en segundo plano.
-// Una versión nueva aparece la próxima vez que se abre la app.
+// Archivos de la app: siempre los de la versión instalada. Una versión nueva llega entera, con un
+// sw.js nuevo (hay que cambiar APP en cada publicación), y la página se recarga sola (ver app.js).
 async function archivoApp(req) {
-  const cache = await caches.open(APP);
-  const guardado = await cache.match(req, { ignoreSearch: true });
-  const red = fetch(req).then(r => { if (r.ok) cache.put(req, r.clone()); return r; }).catch(() => null);
-  return guardado || (await red) || new Response('Sin conexión', { status: 503 });
+  const guardado = await (await caches.open(APP)).match(req, { ignoreSearch: true });
+  if (guardado) return guardado;
+  return fetch(req).catch(() => new Response('Sin conexión', { status: 503 }));
 }
 
 // Imagen satelital: primero lo guardado; si no está, la red, y se guarda para la próxima.
