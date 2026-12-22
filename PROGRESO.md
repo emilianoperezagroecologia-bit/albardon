@@ -47,6 +47,6 @@
 ## Economía (22/12)
 
 - Hecha la pantalla (v0.3.0) y la lectura en `Code.gs`, probadas en la computadora con una copia local.
-- Falta: pasar el Excel a hoja de Google, poner su id en `ECONOMIA_ID`, volver a pegar `Code.gs` e
-  implementar una **versión nueva**.
+- Conectada el 22/12: la planilla Albardon_Economia (hoja de Google, reemplaza al Excel) se lee desde
+  `Code.gs` y Emiliano ya ve la pantalla en el celular.
 - Más adelante: cargar gastos y ventas desde el celular.
