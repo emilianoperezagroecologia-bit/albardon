@@ -64,6 +64,7 @@ function persistir() {
 }
 
 // ---------- Modelo: lo que AppSheet calculaba con columnas virtuales ----------
+const DESVIOS = ['Según plan', 'Fuerza mayor', 'Decisión de manejo'];
 const MOTIVOS = ['Bebida rota', 'Falta de pasto', 'Anegamiento', 'Alambrado eléctrico', 'Sanidad del rodeo'];
 
 function modelo(snap) {
@@ -542,6 +543,7 @@ function pintarUso(id) {
     + fila('Descanso previo', uso.descansoPrevio, 0, 'días')
     + fila('Agua', vacio(e.Agua_disponible) ? null : si(e.Agua_disponible) ? 'Sí' : 'No');
   if (persona) h += fila('Registrado por', persona.Nombre);
+  if (!vacio(e.Desvio_plan)) h += fila('Plan', e.Desvio_plan, 0, '', e.Motivo_desvio ?? '');
 
   h += '<h3>Carga animal</h3>';
   if (vacio(e.Cabezas)) h += '<div class="aviso">Falta la cantidad de cabezas: sin eso no se calculan la carga ni la demanda.</div>';
@@ -958,6 +960,16 @@ function ocultarCambio() { $('#panel-cambio').hidden = true; CP = null; if (wind
 function cerrarCambio() { cerrarVista(ocultarCambio); }
 
 function segunPlan() { return CP.M.pasoSiguiente && CP.unidad === CP.M.pasoSiguiente.Unidad_Manejo; }
+/** Lo que va a Desvio_plan. Si el potrero es el que tocaba, "Según plan" viene elegido, pero se puede cambiar (por ejemplo, salieron más tarde). */
+function desvioCargado() { return !CP.M.plan ? '' : CP.desvio || (segunPlan() ? DESVIOS[0] : ''); }
+function hayDesvio() { const d = desvioCargado(); return d !== '' && d !== DESVIOS[0]; }
+/** Los motivos fijos más los que se escribieron alguna vez en la planilla. */
+function motivosUsados(M) {
+  const lista = [...MOTIVOS], esta = m => lista.some(o => o.toLowerCase() === m.toLowerCase());
+  const otros = M.eventos.map(e => String(e.Motivo_desvio ?? '').trim()).filter(Boolean).sort((a, b) => a.localeCompare(b, 'es'));
+  for (const m of otros) if (!esta(m)) lista.push(m);
+  return lista;
+}
 
 // Mediciones del cambio de parcela: [campo de CP, casillero, columna de la planilla]
 const MEDICIONES_CP = [['altSal', '#cp-alt-sal', 'Altura_salida_cm'], ['remSal', '#cp-rem-sal', 'Remanente_kgMS_ha'],
@@ -987,18 +999,19 @@ function pintarFormulario() {
     </select>
     <p id="cp-plan" class="nota"></p>
     <div id="cp-desvio" hidden>
-      <label>¿Por qué no se sigue el plan?</label>
-      <div class="opciones" id="cp-desvio-op">
-        <button type="button" data-v="Fuerza mayor">Fuerza mayor</button>
-        <button type="button" data-v="Decisión de manejo">Decisión de manejo</button>
+      <label>¿Se siguió el plan?</label>
+      <div class="opciones tres" id="cp-desvio-op">
+        ${DESVIOS.map(d => `<button type="button" data-v="${d}">${d}</button>`).join('')}
       </div>
-      <label for="cp-motivo">Motivo</label>
-      <select id="cp-motivo">
-        <option value="">Elegí un motivo…</option>
-        ${MOTIVOS.map(m => `<option ${m === CP.motivo ? 'selected' : ''}>${m}</option>`).join('')}
-        <option value="otro" ${CP.motivo === 'otro' ? 'selected' : ''}>Otro…</option>
-      </select>
-      <input id="cp-motivo-otro" placeholder="Escribí el motivo" value="${esc(CP.motivoOtro)}" ${CP.motivo === 'otro' ? '' : 'hidden'}>
+      <div id="cp-motivos" hidden>
+        <label for="cp-motivo">Motivo</label>
+        <select id="cp-motivo">
+          <option value="">Elegí un motivo…</option>
+          ${motivosUsados(M).map(m => `<option ${m === CP.motivo ? 'selected' : ''}>${esc(m)}</option>`).join('')}
+          <option value="otro" ${CP.motivo === 'otro' ? 'selected' : ''}>Otro (escribirlo)…</option>
+        </select>
+        <input id="cp-motivo-otro" placeholder="Escribí el motivo" value="${esc(CP.motivoOtro)}" hidden>
+      </div>
     </div>
     <label for="cp-cabezas">Cabezas</label>
     <input type="number" id="cp-cabezas" inputmode="numeric" min="1" value="${esc(CP.cabezas)}">
@@ -1024,6 +1037,7 @@ function pintarFormulario() {
   c.innerHTML = h;
 
   const leer = () => {
+    if ($('#cp-unidad').value !== CP.unidad) { CP.desvio = ''; $('#cp-motivo').value = ''; } // otro potrero: se vuelve a preguntar
     CP.fecha = $('#cp-fecha').value; CP.unidad = $('#cp-unidad').value;
     CP.cabezas = $('#cp-cabezas').value; CP.obs = $('#cp-obs').value;
     CP.motivo = $('#cp-motivo').value; CP.motivoOtro = $('#cp-motivo-otro').value;
@@ -1033,16 +1047,17 @@ function pintarFormulario() {
     leer();
     const nota = $('#cp-plan');
     const desvio = $('#cp-desvio');
-    if (!CP.unidad || !M.plan) { nota.textContent = ''; desvio.hidden = true; }
-    else if (segunPlan()) { nota.textContent = '✓ Es el que toca según el plan'; nota.className = 'nota ok'; desvio.hidden = true; }
+    if (!CP.unidad || !M.plan) nota.textContent = '';
+    else if (segunPlan()) { nota.textContent = '✓ Es el que toca según el plan'; nota.className = 'nota ok'; }
     else {
-      nota.textContent = M.pasoSiguiente
-        ? `Según el plan tocaba ${nombreUnidad(M, M.pasoSiguiente.Unidad_Manejo)}. Queda registrado como desvío.`
-        : 'El plan no tiene pasos pendientes. Queda registrado como desvío.';
-      nota.className = 'nota desvio'; desvio.hidden = false;
+      nota.textContent = M.pasoSiguiente ? `Según el plan tocaba ${nombreUnidad(M, M.pasoSiguiente.Unidad_Manejo)}.` : 'El plan no tiene pasos pendientes.';
+      nota.className = 'nota desvio';
     }
+    desvio.hidden = !CP.unidad || !M.plan;
+    $('#cp-desvio-op [data-v="Según plan"]').disabled = !segunPlan();
+    $('#cp-motivos').hidden = !hayDesvio();
     $('#cp-motivo-otro').hidden = CP.motivo !== 'otro';
-    marcar('#cp-desvio-op', CP.desvio);
+    marcar('#cp-desvio-op', desvioCargado());
     marcar('#cp-agua', CP.agua ? 'si' : 'no');
   };
   c.querySelectorAll('#cp-desvio-op button').forEach(b => { b.onclick = () => { CP.desvio = b.dataset.v; actualizar(); }; });
@@ -1066,14 +1081,16 @@ function validar() {
   if (!(Number(CP.cabezas) > 0)) return 'Falta la cantidad de cabezas.';
   const medicion = MEDICIONES_CP.map(([k, , col]) => problemaCampo(col, CP[k])).find(Boolean);
   if (medicion) return medicion;
-  if (M.plan && !segunPlan()) {
-    if (!CP.desvio) return 'Indicá si el desvío del plan es por fuerza mayor o por decisión de manejo.';
-    if (CP.motivo === 'otro' && !CP.motivoOtro.trim()) return 'Escribí el motivo del desvío.';
-  }
+  if (M.plan && !desvioCargado()) return 'El potrero no es el que tocaba: indicá si fue por fuerza mayor o por decisión de manejo.';
+  if (hayDesvio() && CP.motivo === 'otro' && !CP.motivoOtro.trim()) return 'Escribí el motivo del desvío.';
   return '';
 }
 
-function textoMotivo() { return CP.motivo === 'otro' ? CP.motivoOtro.trim() : CP.motivo; }
+function textoMotivo() {
+  if (CP.motivo !== 'otro') return CP.motivo;
+  const t = CP.motivoOtro.trim();
+  return motivosUsados(CP.M).find(m => m.toLowerCase() === t.toLowerCase()) || t;
+}
 
 function pintarResumen() {
   const M = CP.M;
@@ -1086,9 +1103,9 @@ function pintarResumen() {
       : `No se tilda ningún paso del plan: ${esc(nombreUnidad(M, M.actual.Unidad_Manejo))} no era el paso que tocaba.`);
   }
   items.push(`Abrir el pastoreo de <b>${esc(nuevo)}</b>: entrada ${fmtLargo(CP.fecha)}, ${esc(CP.cabezas)} cabezas, ${CP.agua ? 'con agua' : '<b>sin agua</b>'}.`);
-  const desvio = M.plan ? (segunPlan() ? 'Según plan' : CP.desvio) : '';
+  const desvio = desvioCargado();
   let extra = '';
-  if (desvio && desvio !== 'Según plan') extra += `<p class="nota desvio">Desvío del plan: ${esc(desvio)}${textoMotivo() ? ' — ' + esc(textoMotivo()) : ''}</p>`;
+  if (hayDesvio()) extra += `<p class="nota desvio">Desvío del plan: ${esc(desvio)}${textoMotivo() ? ' — ' + esc(textoMotivo()) : ''}</p>`;
   const nuevoUso = { Unidad_Manejo: CP.unidad, Fecha_entrada: CP.fecha, Fecha_salida: '', Cabezas: CP.cabezas, Forraje_entrada_kgMS_ha: CP.forEnt };
   const k = cuentasDe(M, nuevoUso);
   if (k.evHa !== null) extra += `<p class="nota">Carga en ${esc(nuevo)}: <b>${numero(k.evHa, 1)} EV/ha</b> (${numero(k.ev, 1)} EV)${k.alcanza === null ? '' : ` · el forraje alcanza para ${numero(k.alcanza, 1)} días`}</p>`;
@@ -1139,7 +1156,7 @@ function guardarCambio(desvio) {
       Plan: M.plan ? M.plan.ID : '',
       Observaciones: CP.obs.trim(),
       Desvio_plan: desvio,
-      Motivo_desvio: desvio && desvio !== 'Según plan' ? textoMotivo() : '',
+      Motivo_desvio: hayDesvio() ? textoMotivo() : '',
     },
   };
   aplicarLocal(S.snap, op);

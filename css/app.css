@@ -225,3 +225,7 @@ button.menu-item { cursor: pointer; }
 .uso.tocable .uso-cabeza b:last-child::after { content: ' ›'; color: var(--tenue); }
 .dos-columnas { display: grid; grid-template-columns: 1fr 1fr; gap: 4px 12px; align-items: end; }
 .dos-columnas label { font-size: 14px; }
+.opciones.tres { flex-wrap: nowrap; }
+.opciones.tres button { min-width: 0; padding: 6px; }
+.opciones button:disabled { opacity: .4; cursor: not-allowed; }
+#cp-motivo-otro { margin-top: 8px; }

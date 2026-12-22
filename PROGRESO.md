@@ -71,3 +71,6 @@
 - v0.7.0: **ficha de cada pastoreo** con carga en EV, demanda y mediciones, y carga de esos datos (acción `editar_pastoreo`,
   más las mediciones dentro del cambio de parcela). Cuentas verificadas contra AppSheet: Lote 5.2 145,01 EV, 5,55 EV/ha,
   45% de cosecha. Necesita la versión nueva de `Code.gs`: mientras tanto no aparecen las cuentas ni el botón de carga.
+- v0.7.1: en el cambio de parcela, "¿Se siguió el plan?" está siempre a la vista (antes solo si el potrero no era el que
+  tocaba), porque también hay desvíos de fecha. Los motivos escritos en "Otro" quedan en la lista. No necesitó cambiar
+  `Code.gs`. Prueba: `dev/prueba-desvios.js`. El script con `editar_pastoreo` ya está implementado (22/12, según Emiliano).

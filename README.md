@@ -93,4 +93,4 @@ celulares no reciben el cambio. Con señal, la app busca versiones nuevas al abr
 ## Pruebas contra la planilla falsa
 
 Con `dev\servir.ps1` andando, abrir http://localhost:8123/, cargar `dev/prueba-plan.js` y ejecutar en la consola
-`await probarPlan()`; después cargar `dev/prueba-usos.js` y ejecutar `await probarUsos()`. Corren `Code.gs` sobre una planilla falsa (`dev/planilla-falsa.js`), sin tocar la real.
+`await probarPlan()`; después cargar `dev/prueba-usos.js` y ejecutar `await probarUsos()`, y lo mismo con `dev/prueba-desvios.js` y `await probarDesvios()`. Corren `Code.gs` sobre una planilla falsa (`dev/planilla-falsa.js`), sin tocar la real.
