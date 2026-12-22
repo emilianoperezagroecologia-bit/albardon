@@ -19,7 +19,9 @@ Hoja de Google **Albardon_Produccion**, la misma que AppSheet, así que las dos 
   que menos, con la próxima entrada según el plan. Los potreros madre (5 y 6, ya subdivididos) no se
   muestran, y los usos de las subdivisiones cuentan desde que existen como tales.
 - **Plan de pastoreo** (botón *Plan* o menú ☰): dónde están ahora, los pasos que faltan con fechas, días y
-  descanso de cada potrero al entrar, y los pasos ya hechos. Es solo para ver: se edita en la planilla.
+  descanso de cada potrero al entrar, y los pasos ya hechos. Con *Editar plan* se cambian el orden, los días, el
+  potrero y las notas, y se agregan o quitan pasos (también sin señal). Si la planilla cambió mientras tanto, no se
+  pisa nada y la app avisa. El botón aparece solo si el script de la planilla ya sabe guardar el plan.
 - **Mi ubicación** (◎): punto azul y aviso de en qué lote y en qué sector del ensayo estás.
   El GPS funciona sin señal de celular. La imagen satelital se ve sin señal solo en las zonas que ya
   se miraron con conexión: conviene recorrer el mapa en el casco antes de salir.
@@ -83,3 +85,8 @@ Cada vez que se cambie `Code.gs`: Implementar → Gestionar implementaciones →
 Cada vez que se cambie la app hay que subir `CONFIG.VERSION` en `js/config.js` **y** `APP` en `sw.js`: sin eso los
 celulares no reciben el cambio. Con señal, la app busca versiones nuevas al abrir, al volver a ella y al tocar
 *Sincronizar*; baja la versión completa y se recarga sola cuando no hay ningún panel abierto.
+
+## Prueba de la edición del plan
+
+Con `dev\servir.ps1` andando, abrir http://localhost:8123/, cargar `dev/prueba-plan.js` y ejecutar en la consola
+`await probarPlan()`. Corre `Code.gs` sobre una planilla falsa (`dev/planilla-falsa.js`), sin tocar la real.

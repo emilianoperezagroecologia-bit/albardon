@@ -15,6 +15,8 @@
 const HOJA_USUARIOS = 'App_Usuarios';
 const HOJA_REGISTRO = 'App_Registro';
 const TABLAS = ['Unidades_Manejo', 'Rodeos', 'Personas', 'Pastoreo_Eventos', 'Pastoreo_Plan', 'Pastoreo_Plan_Detalle'];
+// Lo que este script sabe guardar: la app muestra solo los botones que puede usar
+const ACCIONES = ['cambio_parcela', 'editar_plan'];
 // Columnas que no viajan al celular
 const COLUMNAS_PRIVADAS = { Personas: ['Email', 'Telefono'] };
 // Id de la planilla económica (hoja de Google). Vacío = la app no muestra datos en Economía.
@@ -113,7 +115,7 @@ function leerDatos() {
       return o;
     });
   }
-  return { generado: new Date().toISOString(), tablas: tablas, economia: leerEconomia() };
+  return { generado: new Date().toISOString(), acciones: ACCIONES, tablas: tablas, economia: leerEconomia() };
 }
 
 /** Devuelve { columnas: {nombre: índice}, filas: [{fila, obj}] } sin las filas vacías. */
@@ -220,6 +222,7 @@ function enviar(ops, usuario) {
       else {
         try {
           if (op.tipo === 'cambio_parcela') res = cambioParcela(op, usuario);
+          else if (op.tipo === 'editar_plan') res = editarPlan(op);
           else res = { estado: 'error', mensaje: 'Tipo de cambio desconocido: ' + op.tipo };
         } catch (err) {
           res = { estado: 'error', mensaje: String((err && err.message) || err) };
@@ -306,6 +309,74 @@ function cambioParcela(op, usuario) {
   return { estado: 'ok' };
 }
 
+/**
+ * Edición del plan: op.pasos es la secuencia completa de los pasos que faltan, en orden.
+ * op.base es cómo los veía el celular antes de editar: si la planilla ya no está así, no se toca nada.
+ * Los pasos ya ejecutados no se modifican. Lo que se quita queda guardado en App_Registro.
+ * Los datos inválidos vuelven como "conflicto" (y no "error") para que el celular no los reintente.
+ */
+function editarPlan(op) {
+  const ss = SpreadsheetApp.getActive();
+  const tz = ss.getSpreadsheetTimeZone();
+  const no = mensaje => ({ estado: 'conflicto', mensaje: mensaje });
+  const det = leerHoja(ss.getSheetByName('Pastoreo_Plan_Detalle'));
+  const delPlan = det.filas.filter(f => f.obj.Plan === op.plan);
+  const antes = delPlan.filter(f => !esSi(f.obj.Ejecutado)).sort((a, b) => Number(a.obj.Orden) - Number(b.obj.Orden));
+  if (huellaPlan(op.base || [], tz) !== huellaPlan(antes.map(f => f.obj), tz)) {
+    return no('El plan cambió en la planilla mientras lo editabas. Miralo de nuevo y repetí la edición.');
+  }
+
+  // Revisar todo antes de escribir nada
+  const pasos = op.pasos || [];
+  if (!pasos.length) return no('El plan no puede quedar sin pasos.');
+  const porId = {}, ajenos = {}, vistos = {}, unidades = {};
+  antes.forEach(f => { porId[f.obj.ID] = f; });
+  det.filas.forEach(f => { if (!porId[f.obj.ID]) ajenos[f.obj.ID] = true; });
+  leerHoja(ss.getSheetByName('Unidades_Manejo')).filas.forEach(f => { unidades[f.obj.ID] = true; });
+  for (const p of pasos) {
+    const d = Number(p.Dias_ocupacion_prev);
+    if (!p.ID || vistos[p.ID] || ajenos[p.ID]) return no('Hay un paso repetido en el plan.');
+    if (!unidades[p.Unidad_Manejo]) return no('Hay un potrero que no está en la planilla: ' + p.Unidad_Manejo);
+    if (!(d >= 1 && d <= 200 && d === Math.floor(d))) return no('Los días de cada paso tienen que ser un número entero, de 1 en adelante.');
+    vistos[p.ID] = true;
+  }
+
+  // Los pasos que faltan se numeran a continuación del último ejecutado
+  let orden = 0;
+  delPlan.forEach(f => { if (!porId[f.obj.ID]) orden = Math.max(orden, Number(f.obj.Orden) || 0); });
+  const nuevas = [];
+  for (const p of pasos) {
+    orden++;
+    const valores = { Orden: orden, Unidad_Manejo: p.Unidad_Manejo, Dias_ocupacion_prev: Number(p.Dias_ocupacion_prev) };
+    const nota = String(p.Notas || '').trim();
+    const f = porId[p.ID];
+    if (f) {
+      for (const k in valores) if (f.obj[k] !== valores[k]) escribir(det, f.fila, k, valores[k]);
+      if (textoPlano(f.obj.Notas, tz) !== nota) escribir(det, f.fila, 'Notas', comoTexto(nota));
+    } else {
+      const fila = new Array(det.hoja.getLastColumn()).fill('');
+      Object.assign(valores, { ID: p.ID, Plan: op.plan, Notas: comoTexto(nota) });
+      for (const k in valores) if (det.columnas[k] !== undefined) fila[det.columnas[k]] = valores[k];
+      nuevas.push(fila);
+    }
+  }
+  nuevas.forEach(fila => det.hoja.appendRow(fila));
+  // Se borra al final y de abajo hacia arriba, para no correr las filas que falta tocar
+  antes.filter(f => !vistos[f.obj.ID]).map(f => f.fila).sort((a, b) => b - a).forEach(n => det.hoja.deleteRow(n));
+  return { estado: 'ok' };
+}
+
+/** Resume una lista de pasos para compararla con otra. Tiene que dar lo mismo que huellaPlan de js/app.js. */
+function huellaPlan(pasos, tz) {
+  return JSON.stringify(pasos.map(p => [p.ID, p.Unidad_Manejo, Number(p.Dias_ocupacion_prev) || 0, textoPlano(p.Notas, tz)]));
+}
+function textoPlano(v, tz) {
+  if (v instanceof Date) return Utilities.formatDate(v, tz, 'yyyy-MM-dd');
+  return String(v === null || v === undefined ? '' : v).trim();
+}
+/** Que Sheets no convierta una nota en fórmula, fecha o número. */
+function comoTexto(t) { return /^[=+\-'\d]/.test(t) ? "'" + t : t; }
+
 function escribir(tabla, fila, columna, valor) {
   const c = tabla.columnas[columna];
   if (c === undefined) throw new Error('Falta la columna ' + columna + ' en ' + tabla.hoja.getName());
@@ -325,5 +396,6 @@ function probarLectura() {
   const abiertos = d.tablas.Pastoreo_Eventos.filter(e => e.Fecha_salida === '');
   Logger.log('Economía: ' + (!d.economia ? 'sin conectar' : d.economia.error ? 'ERROR: ' + d.economia.error
     : 'conectada, ' + d.economia.resultado.length + ' resultados, ciclo ' + d.economia.ciclo));
+  Logger.log('Puede guardar: ' + d.acciones.join(', '));
   Logger.log('Pastoreos abiertos: ' + JSON.stringify(abiertos.map(e => e.Unidad_Manejo + ' desde ' + e.Fecha_entrada)));
 }

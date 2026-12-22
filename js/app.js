@@ -127,6 +127,7 @@ function nombreUnidad(M, id) { const u = M.unidades.get(id); return u ? u.Nombre
 
 // ---------- Aplicar un cambio de parcela sobre la copia local ----------
 function aplicarLocal(snap, op) {
+  if (op.tipo === 'editar_plan') { aplicarPlan(snap, op); return; }
   const T = snap.tablas;
   if (T.Pastoreo_Eventos.some(e => e.ID === op.nuevo_evento.ID)) return; // ya aplicado
   if (op.cerrar_evento) {
@@ -282,7 +283,9 @@ function dibujarTarjeta(M) {
     h += `<div class="aviso grave">Hay ${M.abiertos.length} pastoreos abiertos a la vez (${M.abiertos.map(e => esc(nombreUnidad(M, e.Unidad_Manejo))).join(', ')}). Falta cargar la salida de alguno.</div>`;
   }
   for (const c of S.conf) {
-    h += `<div class="aviso grave"><b>No se guardó un cambio de parcela</b> (${esc(nombreUnidad(M, c.op.nuevo_evento.Unidad_Manejo))}, ${fmt(c.op.fecha)}): ${esc(c.mensaje)}<br><button class="boton" type="button" data-descartar="${esc(c.op.op_id)}">Entendido</button></div>`;
+    const que = c.op.tipo === 'editar_plan' ? '<b>No se guardó la edición del plan</b>'
+      : `<b>No se guardó un cambio de parcela</b> (${esc(nombreUnidad(M, c.op.nuevo_evento.Unidad_Manejo))}, ${fmt(c.op.fecha)})`;
+    h += `<div class="aviso grave">${que}: ${esc(c.mensaje)}<br><button class="boton" type="button" data-descartar="${esc(c.op.op_id)}">Entendido</button></div>`;
   }
   if (S.demo) h += '<div class="aviso">Modo prueba: los cambios quedan solo en este dispositivo.</div>';
   h += '<div class="fila-botones"><button id="btn-tarjeta-estados" class="boton" type="button">Potreros</button><button id="btn-tarjeta-plan" class="boton" type="button">Plan</button><button id="btn-cambio" class="boton principal" type="button">Cambio de parcela</button></div>';
@@ -492,6 +495,14 @@ function pasosConDescanso(M) {
   });
 }
 
+/** Recuadro de arriba, igual en el plan y en el editor. */
+function resumenPlan(M, siguen) {
+  if (!M.pendientes.length) return '';
+  const fin = M.proy.get(M.pendientes[M.pendientes.length - 1].ID).salida;
+  const menor = siguen.filter(x => x.descanso !== null).reduce((a, b) => (!a || b.descanso < a.descanso ? b : a), null);
+  return `<div class="caja">${siguen.length === 1 ? 'Falta' : 'Faltan'} <b>${plural(siguen.length, 'cambio', 'cambios')}</b> · termina el <b>${fmt(fin)}</b>${menor ? `<br>El que entra con menos descanso: <b>${esc(nombreUnidad(M, menor.p.Unidad_Manejo))}</b>, ${plural(menor.descanso, 'día', 'días')}` : ''}</div>`;
+}
+
 function pintarPlan() {
   const M = modelo(S.snap), hoy = hoyISO();
   const duracion = p => plural(Number(p.Dias_ocupacion_prev) || 0, 'día', 'días');
@@ -500,13 +511,13 @@ function pintarPlan() {
     <span class="pot-valor">${valor}</span></button>`;
   const desc = n => (n === null ? '—' : `${plural(n, 'día', 'días')}<small>de descanso</small>`);
   const siguen = pasosConDescanso(M);
-  let h = '<h2 id="pot-titulo">Plan de pastoreo</h2>';
+  if (EP && (!M.plan || !borradorVigente() || !hayCambiosPlan())) EP = null;
+  let h = '<h2 id="pot-titulo" data-vista="plan">Plan de pastoreo</h2>';
+  if (EP) h += '<div class="aviso">Dejaste una edición del plan sin guardar.<br><button id="plan-descartar" class="boton" type="button">Descartar</button></div>';
   if (!M.plan) h += '<p class="nota">No hay ningún plan en curso en la planilla.</p>';
   else if (!M.pendientes.length) h += '<p class="nota">El plan está terminado: no quedan pasos por hacer.</p>';
   else {
-    const fin = M.proy.get(M.pendientes[M.pendientes.length - 1].ID).salida;
-    const menor = siguen.filter(x => x.descanso !== null).reduce((a, b) => (!a || b.descanso < a.descanso ? b : a), null);
-    h += `<div class="caja">${siguen.length === 1 ? 'Falta' : 'Faltan'} <b>${plural(siguen.length, 'cambio', 'cambios')}</b> · termina el <b>${fmt(fin)}</b>${menor ? `<br>El que entra con menos descanso: <b>${esc(nombreUnidad(M, menor.p.Unidad_Manejo))}</b>, ${plural(menor.descanso, 'día', 'días')}` : ''}</div>`;
+    h += resumenPlan(M, siguen);
     h += '<p class="nota">Las fechas se corren solas cuando se carga cada cambio de parcela.</p>';
   }
   if (M.plan && M.actual) {
@@ -528,11 +539,232 @@ function pintarPlan() {
     h += `<details class="plan-hechos"><summary>Pasos hechos (${hechos.length})</summary>${hechos.map(p =>
       `<div class="uso"><div class="uso-cabeza"><span>${esc(p.Orden)}. ${esc(nombreUnidad(M, p.Unidad_Manejo))}</span><span>${duracion(p)} previstos</span></div></div>`).join('')}</details>`;
   }
-  h += '<button id="pot-cerrar" class="boton ancho" type="button">Cerrar</button>';
+  const edita = M.plan && puedeEditarPlan();
+  h += `<div class="fila-botones">${edita ? `<button id="plan-editar" class="boton" type="button">${EP ? 'Seguir editando' : 'Editar plan'}</button>` : ''}<button id="pot-cerrar" class="boton principal" type="button">Cerrar</button></div>`;
   const c = $('#pot-cuerpo');
   c.innerHTML = h;
   c.querySelectorAll('[data-id]').forEach(b => { b.onclick = () => abrirPotrero(b.dataset.id, pintarPlan); });
   $('#pot-cerrar').onclick = cerrarPotreros;
+  if (edita) $('#plan-editar').onclick = abrirEditor;
+  if (EP) $('#plan-descartar').onclick = () => { EP = null; pintarPlan(); };
+}
+
+// ---------- Editar el plan ----------
+// Se trabaja sobre un borrador y se manda la secuencia completa de los pasos que faltan, junto con cómo
+// estaban al empezar ("base"): si la planilla ya no está así, no se pisa nada (ver editarPlan en Code.gs).
+let EP = null; // { plan, base, pasos, fijo, marcado, salir }
+
+function pasoLimpio(p) {
+  return { ID: p.ID, Unidad_Manejo: p.Unidad_Manejo, Dias_ocupacion_prev: Number(p.Dias_ocupacion_prev) || 0, Notas: String(p.Notas ?? '').trim() };
+}
+/** Tiene que dar lo mismo que huellaPlan de Code.gs. */
+function huellaPlan(pasos) { return JSON.stringify(pasos.map(p => Object.values(pasoLimpio(p)))); }
+function pasosPendientes(snap, plan) {
+  return snap.tablas.Pastoreo_Plan_Detalle.filter(d => d.Plan === plan && !si(d.Ejecutado))
+    .sort((a, b) => Number(a.Orden) - Number(b.Orden));
+}
+/** Aplica una edición sobre una copia de los datos. Devuelve false si el plan ya no es el que se editó. */
+function aplicarPlan(snap, op) {
+  const antes = pasosPendientes(snap, op.plan);
+  if (huellaPlan(antes) !== huellaPlan(op.base)) return false;
+  const porId = new Map(antes.map(p => [p.ID, p]));
+  const resto = snap.tablas.Pastoreo_Plan_Detalle.filter(d => !antes.includes(d));
+  let orden = Math.max(0, ...resto.filter(d => d.Plan === op.plan).map(d => Number(d.Orden) || 0));
+  snap.tablas.Pastoreo_Plan_Detalle = resto.concat(op.pasos.map(p => Object.assign(
+    { Fecha_entrada_prev: '', Fecha_salida_prev: '', Ejecutado: '' }, porId.get(p.ID), p, { Plan: op.plan, Orden: ++orden })));
+  return true;
+}
+
+function puedeEditarPlan() { return S.demo || (S.snap.acciones || []).includes('editar_plan'); }
+function borradorVigente() { return huellaPlan(pasosPendientes(S.snap, EP.plan)) === huellaPlan(EP.base); }
+function hayCambiosPlan() { return huellaPlan(EP.pasos) !== huellaPlan(EP.base); }
+/** El modelo como quedaría con el borrador. */
+function modeloBorrador() {
+  const copia = Object.assign({}, S.snap, { tablas: Object.assign({}, S.snap.tablas) });
+  aplicarPlan(copia, EP);
+  return modelo(copia);
+}
+/** Antes de cada acción: si mientras tanto llegó otro plan de la planilla, se descarta el borrador. */
+function sigueVigente() {
+  if (borradorVigente()) return true;
+  const salir = EP.salir;
+  EP = null;
+  cerrarVista(salir);
+  toast('El plan cambió en la planilla mientras lo editabas. Miralo y empezá de nuevo.', 6000);
+  return false;
+}
+
+function abrirEditor() {
+  const M = modelo(S.snap), c = $('#pot-cuerpo');
+  if (!EP) {
+    const base = pasosPendientes(S.snap, M.plan.ID).map(pasoLimpio);
+    EP = { plan: M.plan.ID, base, pasos: base.map(p => Object.assign({}, p)), fijo: M.pasoActual ? M.pasoActual.ID : '', marcado: '' };
+  }
+  EP.salir = () => { pintarPlan(); c.scrollTop = 0; };
+  pintarEditor();
+  c.scrollTop = 0;
+  abrirVista(EP.salir);
+}
+
+function pintarEditor() {
+  if (!EP) return;
+  const c = $('#pot-cuerpo'), y = c.scrollTop;
+  const M = modeloBorrador(), siguen = pasosConDescanso(M), info = new Map(siguen.map(x => [x.p.ID, x]));
+  const primero = EP.fijo ? 1 : 0;
+  let h = '<h2 id="pot-titulo">Editar el plan</h2>' + resumenPlan(M, siguen);
+  h += '<p class="nota">Tocá un potrero para cambiarle los días, el lugar o la nota. Con las flechas lo movés de a uno.</p>';
+  h += EP.pasos.map((p, i) => {
+    const x = info.get(p.ID), nombre = esc(nombreUnidad(M, p.Unidad_Manejo)), n = plural(p.Dias_ocupacion_prev, 'día', 'días');
+    const detalle = x ? `${fmt(x.entrada)} al ${fmt(x.salida)} · ${n}${x.descanso === null ? '' : ` · descanso ${x.descanso}`}`
+      : `ahora · ${n}${M.proy.get(p.ID) ? ` · sale el ${fmt(M.proy.get(p.ID).salida)}` : ''}`;
+    const flechas = p.ID === EP.fijo ? '' : `<button type="button" class="flecha" data-mover="${i}" data-paso="-1" aria-label="Subir ${nombre}" ${i <= primero ? 'disabled' : ''}>▲</button>
+      <button type="button" class="flecha" data-mover="${i}" data-paso="1" aria-label="Bajar ${nombre}" ${i === EP.pasos.length - 1 ? 'disabled' : ''}>▼</button>`;
+    return `<div class="paso-fila${p.ID === EP.fijo ? ' ocupado' : ''}${p.ID === EP.marcado ? ' marcado' : ''}">
+      <button type="button" class="pot-fila" data-editar="${i}"><span><b>${nombre}</b><small>${detalle}</small>${p.Notas ? `<small class="obs">${esc(p.Notas)}</small>` : ''}</span></button>${flechas}</div>`;
+  }).join('');
+  h += `<button id="ep-agregar" class="boton ancho" type="button">+ Agregar un potrero</button>
+    <div class="fila-botones"><button id="ep-cancelar" class="boton" type="button">Cancelar</button><button id="ep-revisar" class="boton principal" type="button">Revisar y guardar</button></div>`;
+  c.innerHTML = h;
+  c.scrollTop = y;
+  c.querySelectorAll('[data-editar]').forEach(b => { b.onclick = () => { if (sigueVigente()) abrirPaso(Number(b.dataset.editar)); }; });
+  c.querySelectorAll('[data-mover]').forEach(b => {
+    b.onclick = () => {
+      if (!sigueVigente()) return;
+      const i = Number(b.dataset.mover), [p] = EP.pasos.splice(i, 1);
+      EP.pasos.splice(i + Number(b.dataset.paso), 0, p);
+      EP.marcado = p.ID;
+      pintarEditor();
+    };
+  });
+  $('#ep-agregar').onclick = () => { if (sigueVigente()) abrirPaso(null); };
+  $('#ep-cancelar').onclick = () => {
+    if (hayCambiosPlan() && !confirm('¿Descartar los cambios que hiciste en el plan?')) return;
+    const salir = EP.salir;
+    EP = null;
+    cerrarVista(salir);
+  };
+  $('#ep-revisar').onclick = () => {
+    if (!sigueVigente()) return;
+    if (!hayCambiosPlan()) toast('No cambiaste nada del plan');
+    else abrirRevisionPlan();
+  };
+}
+
+/** Formulario de un paso; `i` null = paso nuevo. Los cambios pasan al borrador recién con "Listo". */
+function abrirPaso(i) {
+  const c = $('#pot-cuerpo'), y = c.scrollTop;
+  const M = modeloBorrador(), info = new Map(pasosConDescanso(M).map(x => [x.p.ID, x]));
+  const nuevo = i === null;
+  const p = nuevo ? { ID: 'PD-' + nuevoId(), Unidad_Manejo: '', Dias_ocupacion_prev: '', Notas: '' } : EP.pasos[i];
+  const fijo = p.ID === EP.fijo, primero = EP.fijo ? 1 : 0;
+  const otros = EP.pasos.filter(o => o !== p);
+  const lugar = nuevo ? otros.length : i;
+  const unidades = [...M.unidades.values()].filter(u => (si(u.En_rotacion) && si(u.Activo) && !M.madres.has(u.ID)) || u.ID === p.Unidad_Manejo)
+    .sort((a, b) => a.Nombre.localeCompare(b.Nombre, 'es', { numeric: true }));
+  let h = `<h2 id="pot-titulo">${nuevo ? 'Agregar un potrero' : esc(nombreUnidad(M, p.Unidad_Manejo))}</h2>`;
+  if (fijo) h += '<p class="nota">Las vacas están acá: podés cambiar los días y la nota.</p>';
+  else {
+    h += `<label for="ep-unidad">Potrero</label><select id="ep-unidad"><option value="">Elegí el potrero…</option>${unidades.map(u =>
+      `<option value="${esc(u.ID)}" ${u.ID === p.Unidad_Manejo ? 'selected' : ''}>${esc(u.Nombre)}${vacio(u.Superficie_ha) ? '' : ` · ${numero(Number(u.Superficie_ha), 1)} ha`}</option>`).join('')}</select>`;
+  }
+  h += `<label for="ep-dias">Días que se quedan</label><div class="contador"><button type="button" class="boton" id="ep-menos" aria-label="Un día menos">−</button>
+    <input type="number" id="ep-dias" inputmode="numeric" min="1" max="200" step="1" value="${esc(p.Dias_ocupacion_prev)}"><button type="button" class="boton" id="ep-mas" aria-label="Un día más">+</button></div>
+    <p id="ep-antes" class="nota"></p>`;
+  if (!fijo) {
+    const opciones = [];
+    for (let k = primero; k <= otros.length; k++) {
+      const previo = otros[k - 1], x = previo && info.get(previo.ID);
+      const texto = !previo ? 'Primero' : `Después de ${nombreUnidad(M, previo.Unidad_Manejo)}${x ? ` (sale el ${fmt(x.salida)})` : ' (ahora)'}`;
+      opciones.push(`<option value="${k}" ${k === lugar ? 'selected' : ''}>${esc(texto)}</option>`);
+    }
+    h += `<label for="ep-lugar">Lugar en el plan</label><select id="ep-lugar">${opciones.join('')}</select>`;
+  }
+  h += `<label for="ep-nota">Nota (opcional)</label><textarea id="ep-nota">${esc(p.Notas)}</textarea><p id="ep-error" class="error" hidden></p>`;
+  if (!fijo && !nuevo) h += '<button id="ep-quitar" class="boton ancho peligro" type="button">Quitar del plan</button>';
+  h += '<div class="fila-botones"><button id="ep-volver" class="boton" type="button">Volver</button><button id="ep-listo" class="boton principal" type="button">Listo</button></div>';
+  c.innerHTML = h;
+  c.scrollTop = 0;
+
+  const elegida = () => (fijo ? p.Unidad_Manejo : $('#ep-unidad').value);
+  const mostrarAntes = () => {
+    const u = M.unidades.get(elegida()), ultimo = u && usosDe(M, u).find(x => !x.abierto);
+    $('#ep-antes').textContent = ultimo ? `La última vez se quedaron ${plural(ultimo.dias, 'día', 'días')} (${rango(ultimo.e)}).` : '';
+  };
+  const sumar = d => { const e = $('#ep-dias'); e.value = Math.max(1, (Math.round(Number(e.value)) || 0) + d); };
+  mostrarAntes();
+  if (!fijo) $('#ep-unidad').onchange = mostrarAntes;
+  $('#ep-menos').onclick = () => sumar(-1);
+  $('#ep-mas').onclick = () => sumar(1);
+  $('#ep-volver').onclick = () => volverA(vistas.length - 1);
+  $('#ep-listo').onclick = () => {
+    if (!sigueVigente()) return;
+    const n = Number($('#ep-dias').value), e = $('#ep-error');
+    const falta = !elegida() ? 'Elegí el potrero.' : !(Number.isInteger(n) && n >= 1 && n <= 200) ? 'Poné cuántos días se quedan (un número entero, de 1 en adelante).' : '';
+    if (falta) { e.textContent = falta; e.hidden = false; return; }
+    const paso = { ID: p.ID, Unidad_Manejo: elegida(), Dias_ocupacion_prev: n, Notas: $('#ep-nota').value.trim() };
+    otros.splice(fijo ? i : Number($('#ep-lugar').value), 0, paso);
+    EP.pasos = otros;
+    EP.marcado = fijo ? '' : p.ID;
+    volverA(vistas.length - 1);
+  };
+  const quitar = $('#ep-quitar');
+  if (quitar) {
+    quitar.onclick = () => {
+      if (!sigueVigente()) return;
+      if (!otros.length) { toast('El plan no puede quedar sin pasos'); return; }
+      EP.pasos = otros;
+      EP.marcado = '';
+      volverA(vistas.length - 1);
+    };
+  }
+  abrirVista(() => { pintarEditor(); c.scrollTop = y; });
+}
+
+/** Lista en palabras de lo que cambia entre la base y el borrador. */
+function cambiosPlan(M) {
+  const nombre = p => `<b>${esc(nombreUnidad(M, p.Unidad_Manejo))}</b>`;
+  const antes = new Map(EP.base.map(p => [p.ID, p])), ahora = new Set(EP.pasos.map(p => p.ID));
+  const lista = [];
+  for (const p of EP.base) if (!ahora.has(p.ID)) lista.push(`Quitar ${nombre(p)} (${plural(p.Dias_ocupacion_prev, 'día', 'días')}).`);
+  for (const p of EP.pasos) {
+    const a = antes.get(p.ID), f = M.proy.get(p.ID);
+    if (!a) { lista.push(`Agregar ${nombre(p)}: ${plural(p.Dias_ocupacion_prev, 'día', 'días')}, entra el ${fmt(f.entrada)}.`); continue; }
+    if (a.Unidad_Manejo !== p.Unidad_Manejo) lista.push(`Poner ${nombre(p)} en lugar de ${nombre(a)}.`);
+    if (a.Dias_ocupacion_prev !== p.Dias_ocupacion_prev) lista.push(`${nombre(p)}: de ${a.Dias_ocupacion_prev} a <b>${plural(p.Dias_ocupacion_prev, 'día', 'días')}</b>.`);
+    if (a.Notas !== p.Notas) lista.push(p.Notas ? `Nota en ${nombre(p)}: “${esc(p.Notas)}”.` : `Borrar la nota de ${nombre(p)}.`);
+  }
+  const orden = (pasos, otros) => pasos.filter(p => otros.has(p.ID)).map(p => p.ID).join();
+  if (orden(EP.base, ahora) !== orden(EP.pasos, antes)) lista.push(`Orden nuevo: ${EP.pasos.map(p => esc(nombreUnidad(M, p.Unidad_Manejo))).join(' → ')}.`);
+  return lista;
+}
+
+function abrirRevisionPlan() {
+  const c = $('#pot-cuerpo'), y = c.scrollTop, M = modeloBorrador(), siguen = pasosConDescanso(M);
+  c.innerHTML = `<h2 id="pot-titulo">Revisá antes de guardar</h2>
+    <ul class="pasos">${cambiosPlan(M).map(t => `<li>${t}</li>`).join('')}</ul>
+    <p class="nota">Así queda el plan:</p>${resumenPlan(M, siguen)}
+    <div class="fila-botones"><button id="ep-volver" class="boton" type="button">Volver</button><button id="ep-guardar" class="boton principal" type="button">Guardar</button></div>`;
+  c.scrollTop = 0;
+  $('#ep-volver').onclick = () => volverA(vistas.length - 1);
+  $('#ep-guardar').onclick = guardarPlan;
+  abrirVista(() => { pintarEditor(); c.scrollTop = y; });
+}
+
+function guardarPlan() {
+  if (!sigueVigente()) return;
+  const op = {
+    op_id: nuevoId() + nuevoId(), tipo: 'editar_plan', creado: new Date().toISOString(), persona: S.user ? S.user.ID : '',
+    plan: EP.plan, base: EP.base, pasos: EP.pasos,
+  };
+  const salir = EP.salir;
+  EP = null;
+  aplicarLocal(S.snap, op);
+  S.pend.push(op);
+  persistir();
+  cerrarVista(salir);
+  render();
+  toast(S.demo ? 'Guardado (modo prueba)' : 'Plan guardado en el celular. Se envía al sincronizar.');
+  sincronizar();
 }
 
 // ---------- Cambio de parcela ----------
@@ -885,6 +1117,7 @@ async function sincronizar(manual = false) {
       S.pend = quedan;
       const errores = resp.resultados.filter(r => r.estado === 'error');
       if (errores.length) toast('No se pudo guardar un cambio: ' + errores[0].mensaje, 6000);
+      else if (resp.resultados.some(r => r.estado === 'conflicto')) toast('Hay un cambio que no se guardó. Mirá el aviso en la pantalla del mapa.', 6000);
     } else {
       resp = await api('datos');
     }
@@ -961,6 +1194,7 @@ function render() {
   const M = modelo(S.snap);
   dibujarLotes(M);
   dibujarTarjeta(M);
+  if (!$('#panel-potreros').hidden && $('#pot-cuerpo [data-vista=plan]')) { const c = $('#pot-cuerpo'), y = c.scrollTop; pintarPlan(); c.scrollTop = y; }
 }
 
 // ---------- Actualización de la app ----------
@@ -977,7 +1211,7 @@ function vigilarVersion() {
   const buscar = () => { if (registro) registro.update().catch(() => { /* sin señal */ }); };
   // No recargar mientras se está cargando o leyendo algo
   const ocupada = () => S.sincronizando || $('#login-codigo').value !== ''
-    || vistas.length > 0;
+    || vistas.length > 0 || EP !== null;
   const recargar = () => { if (!ocupada()) { clearInterval(espera); location.reload(); } };
   sw.addEventListener('controllerchange', () => {
     if (!yaInstalada || espera) return;

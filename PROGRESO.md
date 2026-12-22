@@ -61,3 +61,5 @@
 - v0.5.0: sección **Plan de pastoreo** (solo lectura).
 - v0.5.1: el botón "atrás" del celular cierra la última vista (ficha → lista → mapa) en vez de salir de la app. Toda vista
   nueva tiene que abrirse con `abrirVista()` y cerrarse con `cerrarVista()`.
+- v0.6.0: **editar el plan desde la app**. Necesita la versión nueva de `Code.gs` (acción `editar_plan`) implementada en la
+  planilla; mientras tanto el botón no aparece. Probado con `dev/prueba-plan.js`.
