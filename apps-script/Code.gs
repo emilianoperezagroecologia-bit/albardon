@@ -323,5 +323,7 @@ function probarLectura() {
   const d = leerDatos();
   for (const t in d.tablas) Logger.log(t + ': ' + d.tablas[t].length + ' filas');
   const abiertos = d.tablas.Pastoreo_Eventos.filter(e => e.Fecha_salida === '');
+  Logger.log('Economía: ' + (!d.economia ? 'sin conectar' : d.economia.error ? 'ERROR: ' + d.economia.error
+    : 'conectada, ' + d.economia.resultado.length + ' resultados, ciclo ' + d.economia.ciclo));
   Logger.log('Pastoreos abiertos: ' + JSON.stringify(abiertos.map(e => e.Unidad_Manejo + ' desde ' + e.Fecha_entrada)));
 }
