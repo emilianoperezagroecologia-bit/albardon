@@ -120,7 +120,9 @@ function modelo(snap) {
   const pasoActual = actual && pendientes[0] && pendientes[0].Unidad_Manejo === actual.Unidad_Manejo ? pendientes[0] : null;
   const pasoSiguiente = pasoActual ? pendientes[1] || null : pendientes[0] || null;
 
-  return { unidades, porNombre, rodeo, eventos, abiertos, actual, estado, usos, madres, plan, pasos, pendientes, proy, arranque, pasoActual, pasoSiguiente };
+  const requerimientos = new Map((T.Requerimientos || []).map(r => [Number(r.Mes_num), r])); // por mes de entrada
+  const personas = new Map((T.Personas || []).map(p => [p.ID, p]));
+  return { requerimientos, personas, unidades, porNombre, rodeo, eventos, abiertos, actual, estado, usos, madres, plan, pasos, pendientes, proy, arranque, pasoActual, pasoSiguiente };
 }
 
 function nombreUnidad(M, id) { const u = M.unidades.get(id); return u ? u.Nombre : id; }
@@ -128,11 +130,12 @@ function nombreUnidad(M, id) { const u = M.unidades.get(id); return u ? u.Nombre
 // ---------- Aplicar un cambio de parcela sobre la copia local ----------
 function aplicarLocal(snap, op) {
   if (op.tipo === 'editar_plan') { aplicarPlan(snap, op); return; }
+  if (op.tipo === 'editar_pastoreo') { const e = snap.tablas.Pastoreo_Eventos.find(x => x.ID === op.evento); if (e) Object.assign(e, op.cambios); return; }
   const T = snap.tablas;
   if (T.Pastoreo_Eventos.some(e => e.ID === op.nuevo_evento.ID)) return; // ya aplicado
   if (op.cerrar_evento) {
     const ev = T.Pastoreo_Eventos.find(e => e.ID === op.cerrar_evento);
-    if (ev) ev.Fecha_salida = op.fecha;
+    if (ev) { ev.Fecha_salida = op.fecha; for (const k in op.al_salir || {}) if (op.al_salir[k] !== '') ev[k] = op.al_salir[k]; }
   }
   if (op.paso_plan) {
     const p = T.Pastoreo_Plan_Detalle.find(d => d.ID === op.paso_plan);
@@ -283,7 +286,9 @@ function dibujarTarjeta(M) {
     h += `<div class="aviso grave">Hay ${M.abiertos.length} pastoreos abiertos a la vez (${M.abiertos.map(e => esc(nombreUnidad(M, e.Unidad_Manejo))).join(', ')}). Falta cargar la salida de alguno.</div>`;
   }
   for (const c of S.conf) {
+    const uso = c.op.tipo === 'editar_pastoreo' && buscarUso(c.op.evento);
     const que = c.op.tipo === 'editar_plan' ? '<b>No se guardó la edición del plan</b>'
+      : c.op.tipo === 'editar_pastoreo' ? `<b>No se guardaron los datos del pastoreo</b>${uso ? ` (${esc(nombreUnidad(M, uso.Unidad_Manejo))}, ${rango(uso)})` : ''}`
       : `<b>No se guardó un cambio de parcela</b> (${esc(nombreUnidad(M, c.op.nuevo_evento.Unidad_Manejo))}, ${fmt(c.op.fecha)})`;
     h += `<div class="aviso grave">${que}: ${esc(c.mensaje)}<br><button class="boton" type="button" data-descartar="${esc(c.op.op_id)}">Entendido</button></div>`;
   }
@@ -373,8 +378,11 @@ function proximaEntrada(M, id) {
 function textoEstado(M, u) {
   const est = M.estado.get(u.ID), hoy = hoyISO();
   let h = '';
-  if (est && est.ocupado) h = `Con vacas desde el ${fmt(est.entrada)} (${plural(dias(est.entrada, hoy), 'día', 'días')})`;
-  else if (est && est.ultimaSalida) h = `En descanso: <b>${plural(dias(est.ultimaSalida, hoy), 'día', 'días')}</b> (salida ${fmt(est.ultimaSalida)})`;
+  if (est && est.ocupado) {
+    h = `Con vacas desde el ${fmt(est.entrada)} (${plural(dias(est.entrada, hoy), 'día', 'días')})`;
+    const { e } = usosDe(M, u).find(x => x.abierto), k = cuentasDe(M, e);
+    if (k.evHa !== null) h += `<br>Carga: <b>${numero(k.evHa, 1)} EV/ha</b> (${numero(Number(e.Cabezas))} cabezas, ${numero(k.ev, 1)} EV)`;
+  } else if (est && est.ultimaSalida) h = `En descanso: <b>${plural(dias(est.ultimaSalida, hoy), 'día', 'días')}</b> (salida ${fmt(est.ultimaSalida)})`;
   else if (si(u.En_rotacion) && si(u.Activo)) h = 'Sin pastoreos registrados';
   const prox = proximaEntrada(M, u.ID);
   if (prox) {
@@ -441,6 +449,14 @@ function pintarEstados() {
 
 /** Ficha con todos los usos. `volver` repinta la lista de la que se vino (estados o plan); null si se vino del mapa. */
 function abrirPotrero(id, volver) {
+  const c = $('#pot-cuerpo'), antes = c.scrollTop;
+  pintarPotrero(id, !!volver);
+  $('#panel-potreros').hidden = false;
+  c.scrollTop = 0;
+  abrirVista(volver ? () => { volver(); c.scrollTop = antes; } : ocultarPotreros);
+}
+
+function pintarPotrero(id, conVolver) {
   const M = modelo(S.snap), u = M.unidades.get(id), usos = usosDe(M, u);
   let h = `<h2 id="pot-titulo">${esc(u.Nombre)}${vacio(u.Superficie_ha) ? '' : ` · ${numero(Number(u.Superficie_ha), 2)} ha`}</h2><div class="caja">${textoEstado(M, u) || 'Sin datos de pastoreo'}</div>`;
 
@@ -451,9 +467,12 @@ function abrirPotrero(id, volver) {
     h += `<p class="nota">Últimos 12 meses: <b>${plural(anio.length, 'uso', 'usos')}</b> · <b>${plural(anio.reduce((t, x) => t + x.dias, 0), 'día', 'días')}</b> con vacas${desc.length ? ` · descanso promedio <b>${plural(Math.round(desc.reduce((a, b) => a + b, 0) / desc.length), 'día', 'días')}</b>` : ''}</p>`;
   }
   h += `<h3>Usos (${usos.length})</h3>`;
+  if (usos.length) h += '<p class="nota">Tocá un uso para ver la carga en EV, la demanda y cargar alturas o forraje.</p>';
   h += usos.map(({ e, abierto, dias: n, descansoPrevio }) => {
     const datos = [];
     if (!vacio(e.Cabezas)) datos.push(`${numero(Number(e.Cabezas))} cabezas`);
+    const k = cuentasDe(M, e);
+    if (k.evHa !== null) datos.push(`${numero(k.evHa, 1)} EV/ha`);
     if (descansoPrevio !== null) datos.push(`venía de ${plural(descansoPrevio, 'día', 'días')} de descanso`);
     if (!vacio(e.Forraje_entrada_kgMS_ha)) datos.push(`forraje a la entrada ${numero(Number(e.Forraje_entrada_kgMS_ha))} kg MS/ha`);
     if (!vacio(e.Remanente_kgMS_ha)) datos.push(`remanente ${numero(Number(e.Remanente_kgMS_ha))} kg MS/ha`);
@@ -462,18 +481,160 @@ function abrirPotrero(id, volver) {
     if (!vacio(e.Agua_disponible) && !si(e.Agua_disponible)) datos.push('sin agua');
     const desvio = !vacio(e.Desvio_plan) && !/^seg/i.test(e.Desvio_plan)
       ? `<p class="nota desvio">${esc(e.Desvio_plan)}${vacio(e.Motivo_desvio) ? '' : ': ' + esc(e.Motivo_desvio)}</p>` : '';
-    return `<div class="uso${abierto ? ' abierto' : ''}"><div class="uso-cabeza"><b>${rango(e)}</b><b>${plural(n, 'día', 'días')}</b></div>
+    return `<div class="uso tocable${abierto ? ' abierto' : ''}" role="button" tabindex="0" data-uso="${esc(e.ID)}"><div class="uso-cabeza"><b>${rango(e)}</b><b>${plural(n, 'día', 'días')}</b></div>
       ${datos.length ? `<p class="nota">${esc(datos.join(' · '))}</p>` : ''}${desvio}
       ${vacio(e.Observaciones) ? '' : `<p class="nota obs">${esc(e.Observaciones)}</p>`}</div>`;
   }).join('') || '<p class="nota">Todavía no hay pastoreos registrados en este potrero.</p>';
-  h += `<div class="fila-botones">${volver ? '<button id="pot-volver" class="boton" type="button">Volver</button>' : ''}<button id="pot-cerrar" class="boton principal" type="button">Cerrar</button></div>`;
-  const c = $('#pot-cuerpo'), antes = c.scrollTop;
+  h += `<div class="fila-botones">${conVolver ? '<button id="pot-volver" class="boton" type="button">Volver</button>' : ''}<button id="pot-cerrar" class="boton principal" type="button">Cerrar</button></div>`;
+  const c = $('#pot-cuerpo');
   c.innerHTML = h;
-  $('#panel-potreros').hidden = false;
-  c.scrollTop = 0;
-  if (volver) $('#pot-volver').onclick = () => volverA(vistas.length - 1);
-  abrirVista(volver ? () => { volver(); c.scrollTop = antes; } : ocultarPotreros);
+  if (conVolver) $('#pot-volver').onclick = () => volverA(vistas.length - 1);
+  c.querySelectorAll('[data-uso]').forEach(b => { b.onclick = () => abrirUso(b.dataset.uso, conVolver); });
   $('#pot-cerrar').onclick = cerrarPotreros;
+}
+
+// ---------- Ficha de un pastoreo: carga animal, demanda y mediciones ----------
+const CAMPOS_USO = [ // [columna, etiqueta, mínimo, máximo] — los mismos límites que CAMPOS_PASTOREO en Code.gs
+  ['Altura_entrada_cm', 'Altura al entrar (cm)', 0, 300], ['Altura_salida_cm', 'Altura al salir (cm)', 0, 300],
+  ['Forraje_entrada_kgMS_ha', 'Forraje al entrar (kg MS/ha)', 0, 30000], ['Remanente_kgMS_ha', 'Remanente al salir (kg MS/ha)', 0, 30000],
+  ['Cabezas', 'Cabezas', 1, 5000], ['Peso_prom_kg', 'Peso promedio (kg)', 30, 1500],
+];
+
+/** Las mismas cuentas que las columnas virtuales de Pastoreo_Eventos en AppSheet (documentación, sección 4). null = falta un dato. */
+function cuentasDe(M, e) {
+  const num = v => (vacio(v) ? 0 : Number(v));
+  const ha = num((M.unidades.get(e.Unidad_Manejo) || {}).Superficie_ha), cab = num(e.Cabezas), forraje = num(e.Forraje_entrada_kgMS_ha);
+  const req = M.requerimientos.get(Number(e.Fecha_entrada.slice(5, 7)));
+  const d = dias(e.Fecha_entrada, vacio(e.Fecha_salida) ? hoyISO() : e.Fecha_salida);
+  const porHa = v => (v === null || !(ha > 0) ? null : v / ha);
+  const coef = req ? num(req.Coef_EV_450) : null, kgVaca = req ? num(req.kgMS_dia_vaca) : null;
+  const ev = cab > 0 && coef ? cab * coef : null;
+  const kgDia = cab > 0 && kgVaca ? cab * kgVaca : null;
+  const ofrecidas = forraje > 0 && ha > 0 ? (ha * forraje) / 10 : null; // 10 kg MS = 1 EV por día
+  const consumidas = ev === null ? null : ev * d;
+  return {
+    dias: d, mes: req ? req.Mes : '', estadoRodeo: req ? req.Estado_rodeo : '', coef, kgVaca, ev, evHa: porHa(ev),
+    kgPvHa: cab > 0 && num(e.Peso_prom_kg) > 0 ? porHa(cab * num(e.Peso_prom_kg)) : null,
+    kgDia, consumo: kgDia === null ? null : kgDia * d, consumoHa: porHa(kgDia === null ? null : kgDia * d),
+    consumidas, ofrecidas, eficiencia: ofrecidas && consumidas !== null ? consumidas / ofrecidas : null,
+    alcanza: ofrecidas && ev ? ofrecidas / ev : null,
+  };
+}
+
+function buscarUso(id) { return S.snap.tablas.Pastoreo_Eventos.find(e => e.ID === id); }
+
+function abrirUso(id, conVolver) {
+  const c = $('#pot-cuerpo'), antes = c.scrollTop, unidad = buscarUso(id).Unidad_Manejo;
+  pintarUso(id);
+  c.scrollTop = 0;
+  abrirVista(() => { pintarPotrero(unidad, conVolver); c.scrollTop = antes; });
+}
+
+function pintarUso(id) {
+  const M = modelo(S.snap), e = buscarUso(id), k = cuentasDe(M, e), abierto = vacio(e.Fecha_salida);
+  const uso = usosDe(M, M.unidades.get(e.Unidad_Manejo)).find(x => x.e.ID === id);
+  const fila = (nombre, v, dec, unidad = '', ayuda = '') => `<div class="eco-fila"><span>${nombre}${ayuda ? `<small>${esc(ayuda)}</small>` : ''}</span>${
+    vacio(v) ? '<b class="sin-dato">—</b>' : `<b>${typeof v === 'number' ? numero(v, dec) : esc(v)}${unidad ? ` ${unidad}` : ''}</b>`}</div>`;
+  const dato = c => (vacio(e[c]) ? null : Number(e[c]));
+  const persona = M.personas.get(e.Registrado_por);
+  let h = `<h2 id="pot-titulo" data-vista="uso" data-uso="${esc(id)}">${esc(nombreUnidad(M, e.Unidad_Manejo))}</h2><div class="caja">Pastoreo ${rango(e)}</div>`;
+  h += fila(abierto ? 'Días hasta hoy' : 'Días de ocupación', k.dias, 0)
+    + fila('Descanso previo', uso.descansoPrevio, 0, 'días')
+    + fila('Agua', vacio(e.Agua_disponible) ? null : si(e.Agua_disponible) ? 'Sí' : 'No');
+  if (persona) h += fila('Registrado por', persona.Nombre);
+
+  h += '<h3>Carga animal</h3>';
+  if (vacio(e.Cabezas)) h += '<div class="aviso">Falta la cantidad de cabezas: sin eso no se calculan la carga ni la demanda.</div>';
+  h += fila('Cabezas', dato('Cabezas'), 0)
+    + fila('EV por vaca', k.coef, 3, '', [k.mes, k.estadoRodeo].filter(Boolean).join(' · '))
+    + fila('EV del rodeo', k.ev, 1, 'EV')
+    + fila('Carga', k.evHa, 2, 'EV/ha')
+    + fila('Carga en peso vivo', k.kgPvHa, 0, 'kg/ha', vacio(e.Peso_prom_kg) ? 'Falta el peso promedio' : `${numero(dato('Peso_prom_kg'))} kg por cabeza`);
+
+  h += '<h3>Demanda de forraje</h3>'
+    + fila('Por vaca', k.kgVaca, 2, 'kg MS/día')
+    + fila('Del rodeo', k.kgDia, 0, 'kg MS/día')
+    + fila(abierto ? 'Consumo hasta hoy' : 'Consumo en el pastoreo', k.consumo, 0, 'kg MS')
+    + fila('Consumo por hectárea', k.consumoHa, 0, 'kg MS/ha')
+    + fila('Raciones consumidas', k.consumidas, 0, '', '1 ración = 1 EV por día = 10 kg MS');
+
+  h += '<h3>Forraje</h3>'
+    + fila('Altura al entrar', dato('Altura_entrada_cm'), 1, 'cm') + fila('Altura al salir', dato('Altura_salida_cm'), 1, 'cm')
+    + fila('Forraje al entrar', dato('Forraje_entrada_kgMS_ha'), 0, 'kg MS/ha') + fila('Remanente al salir', dato('Remanente_kgMS_ha'), 0, 'kg MS/ha')
+    + fila('Raciones ofrecidas', k.ofrecidas, 0)
+    + fila('Eficiencia de cosecha', k.eficiencia === null ? null : k.eficiencia * 100, 0, '%', abierto && k.eficiencia !== null ? 'Hasta hoy' : '')
+    + fila('Días que alcanza', k.alcanza, 1, 'días', 'Si comieran todo el forraje ofrecido');
+  if (k.ofrecidas === null) h += '<p class="nota">Cargando el forraje al entrar se calculan las raciones ofrecidas, la eficiencia de cosecha y los días que alcanza.</p>';
+  if (!vacio(e.Observaciones)) h += `<h3>Observaciones</h3><p class="nota obs">${esc(e.Observaciones)}</p>`;
+  h += `${puede('editar_pastoreo') ? '<button id="uso-cargar" class="boton principal ancho" type="button">Cargar o corregir datos</button>' : ''}
+    <div class="fila-botones"><button id="pot-volver" class="boton" type="button">Volver</button><button id="pot-cerrar" class="boton" type="button">Cerrar</button></div>`;
+  $('#pot-cuerpo').innerHTML = h;
+  if ($('#uso-cargar')) $('#uso-cargar').onclick = () => abrirMediciones(id);
+  $('#pot-volver').onclick = () => volverA(vistas.length - 1);
+  $('#pot-cerrar').onclick = cerrarPotreros;
+}
+
+/** Campo numérico que acepta coma o punto. Devuelve '' si está vacío y NaN si no es un número. */
+function leerNumero(sel) {
+  const t = $(sel).value.trim().replace(',', '.');
+  return t === '' ? '' : Number(t);
+}
+function campoNumero(id, etiqueta, valor) {
+  return `<div><label for="${id}">${etiqueta}</label><input type="text" id="${id}" inputmode="decimal" autocomplete="off" value="${esc(vacio(valor) ? '' : String(valor).replace('.', ','))}"></div>`;
+}
+/** Problema de un campo de CAMPOS_USO, o '' si está bien. */
+function problemaCampo(columna, v) {
+  const [, etiqueta, min, max] = CAMPOS_USO.find(c => c[0] === columna);
+  return v === '' || (v >= min && v <= max) ? '' : `Revisá “${etiqueta}”: tiene que ser un número entre ${min} y ${numero(max)}.`;
+}
+
+function abrirMediciones(id) {
+  const c = $('#pot-cuerpo'), antes = c.scrollTop, M = modelo(S.snap), e = Object.assign({}, buscarUso(id));
+  let agua = vacio(e.Agua_disponible) ? '' : si(e.Agua_disponible);
+  c.innerHTML = `<h2 id="pot-titulo">Datos del pastoreo</h2><div class="caja">${esc(nombreUnidad(M, e.Unidad_Manejo))} · ${rango(e)}</div>
+    <div class="dos-columnas">${CAMPOS_USO.map(([col, et]) => campoNumero('me-' + col, et, e[col])).join('')}</div>
+    <p id="me-cuenta" class="nota ok"></p>
+    <label>¿Tienen agua?</label><div class="opciones" id="me-agua"><button type="button" data-v="si">Sí</button><button type="button" data-v="no">No</button></div>
+    <label for="me-obs">Observaciones</label><div class="con-mic"><textarea id="me-obs">${esc(e.Observaciones ?? '')}</textarea><button type="button" class="mic" id="me-mic" aria-label="Dictar">🎤</button></div>
+    <p id="me-error" class="error" hidden></p>
+    <div class="fila-botones"><button id="me-volver" class="boton" type="button">Volver</button><button id="me-guardar" class="boton principal" type="button">Guardar</button></div>`;
+  c.scrollTop = 0;
+  const leer = () => {
+    const v = {};
+    for (const [col] of CAMPOS_USO) v[col] = leerNumero('#me-' + col);
+    v.Agua_disponible = agua;
+    v.Observaciones = $('#me-obs').value.trim();
+    return v;
+  };
+  const cuenta = () => {
+    const k = cuentasDe(M, Object.assign({}, e, leer()));
+    $('#me-cuenta').textContent = [k.ev && `${numero(k.ev, 1)} EV`, k.evHa && `${numero(k.evHa, 2)} EV/ha`, k.alcanza && `el forraje alcanza para ${numero(k.alcanza, 1)} días`].filter(Boolean).join(' · ');
+  };
+  const marcarAgua = () => marcar('#me-agua', agua === '' ? '' : agua ? 'si' : 'no');
+  cuenta(); marcarAgua();
+  c.querySelectorAll('.dos-columnas input').forEach(i => { i.oninput = cuenta; });
+  c.querySelectorAll('#me-agua button').forEach(b => { b.onclick = () => { agua = b.dataset.v === 'si'; marcarAgua(); }; });
+  $('#me-mic').onclick = () => dictar($('#me-obs'), $('#me-mic'));
+  $('#me-volver').onclick = () => volverA(vistas.length - 1);
+  $('#me-guardar').onclick = () => {
+    const v = leer(), error = CAMPOS_USO.map(([col]) => problemaCampo(col, v[col])).find(Boolean);
+    if (error) { $('#me-error').textContent = error; $('#me-error').hidden = false; return; }
+    const cambios = {}, base = {};
+    for (const col in v) {
+      const antesV = vacio(e[col]) ? '' : typeof v[col] === 'boolean' ? si(e[col]) : e[col];
+      if (String(v[col]) !== String(antesV).trim()) { cambios[col] = v[col]; base[col] = e[col] ?? ''; }
+    }
+    if (!Object.keys(cambios).length) { toast('No cambiaste ningún dato'); return; }
+    const op = { op_id: nuevoId() + nuevoId(), tipo: 'editar_pastoreo', creado: new Date().toISOString(), persona: S.user ? S.user.ID : '', evento: id, base, cambios };
+    aplicarLocal(S.snap, op);
+    S.pend.push(op);
+    persistir();
+    volverA(vistas.length - 1);
+    render();
+    toast(S.demo ? 'Guardado (modo prueba)' : 'Guardado en el celular. Se envía al sincronizar.');
+    sincronizar();
+  };
+  abrirVista(() => { pintarUso(id); c.scrollTop = antes; });
 }
 
 // ---------- Plan de pastoreo ----------
@@ -539,7 +700,7 @@ function pintarPlan() {
     h += `<details class="plan-hechos"><summary>Pasos hechos (${hechos.length})</summary>${hechos.map(p =>
       `<div class="uso"><div class="uso-cabeza"><span>${esc(p.Orden)}. ${esc(nombreUnidad(M, p.Unidad_Manejo))}</span><span>${duracion(p)} previstos</span></div></div>`).join('')}</details>`;
   }
-  const edita = M.plan && puedeEditarPlan();
+  const edita = M.plan && puede('editar_plan');
   h += `<div class="fila-botones">${edita ? `<button id="plan-editar" class="boton" type="button">${EP ? 'Seguir editando' : 'Editar plan'}</button>` : ''}<button id="pot-cerrar" class="boton principal" type="button">Cerrar</button></div>`;
   const c = $('#pot-cuerpo');
   c.innerHTML = h;
@@ -575,7 +736,8 @@ function aplicarPlan(snap, op) {
   return true;
 }
 
-function puedeEditarPlan() { return S.demo || (S.snap.acciones || []).includes('editar_plan'); }
+/** Si el script de la planilla sabe guardar ese tipo de cambio. */
+function puede(accion) { return S.demo || (S.snap.acciones || []).includes(accion); }
 function borradorVigente() { return huellaPlan(pasosPendientes(S.snap, EP.plan)) === huellaPlan(EP.base); }
 function hayCambiosPlan() { return huellaPlan(EP.pasos) !== huellaPlan(EP.base); }
 /** El modelo como quedaría con el borrador. */
@@ -783,6 +945,10 @@ function abrirCambio() {
     motivo: '',
     motivoOtro: '',
     obs: '',
+    altSal: M.actual ? M.actual.Altura_salida_cm ?? '' : '',
+    remSal: M.actual ? M.actual.Remanente_kgMS_ha ?? '' : '',
+    altEnt: '',
+    forEnt: '',
   };
   pintarFormulario();
   $('#panel-cambio').hidden = false;
@@ -792,6 +958,10 @@ function ocultarCambio() { $('#panel-cambio').hidden = true; CP = null; if (wind
 function cerrarCambio() { cerrarVista(ocultarCambio); }
 
 function segunPlan() { return CP.M.pasoSiguiente && CP.unidad === CP.M.pasoSiguiente.Unidad_Manejo; }
+
+// Mediciones del cambio de parcela: [campo de CP, casillero, columna de la planilla]
+const MEDICIONES_CP = [['altSal', '#cp-alt-sal', 'Altura_salida_cm'], ['remSal', '#cp-rem-sal', 'Remanente_kgMS_ha'],
+  ['altEnt', '#cp-alt-ent', 'Altura_entrada_cm'], ['forEnt', '#cp-for-ent', 'Forraje_entrada_kgMS_ha']];
 
 function pintarFormulario() {
   const M = CP.M;
@@ -837,6 +1007,10 @@ function pintarFormulario() {
       <button type="button" data-v="si">Sí</button>
       <button type="button" data-v="no">No</button>
     </div>
+    ${puede('editar_pastoreo') ? `<h3>Mediciones (opcional)</h3><div class="dos-columnas">
+      ${M.actual ? campoNumero('cp-alt-sal', `Altura al salir de ${esc(nombreUnidad(M, M.actual.Unidad_Manejo))} (cm)`, CP.altSal) + campoNumero('cp-rem-sal', 'Remanente que dejan (kg MS/ha)', CP.remSal) : ''}
+      ${campoNumero('cp-alt-ent', 'Altura en el potrero nuevo (cm)', CP.altEnt)}${campoNumero('cp-for-ent', 'Forraje en el potrero nuevo (kg MS/ha)', CP.forEnt)}
+    </div>` : ''}
     <label for="cp-obs">Observaciones</label>
     <div class="con-mic">
       <textarea id="cp-obs" placeholder="Opcional. Podés dictar con el micrófono.">${esc(CP.obs)}</textarea>
@@ -853,6 +1027,7 @@ function pintarFormulario() {
     CP.fecha = $('#cp-fecha').value; CP.unidad = $('#cp-unidad').value;
     CP.cabezas = $('#cp-cabezas').value; CP.obs = $('#cp-obs').value;
     CP.motivo = $('#cp-motivo').value; CP.motivoOtro = $('#cp-motivo-otro').value;
+    for (const [k, id] of MEDICIONES_CP) if ($(id)) CP[k] = leerNumero(id);
   };
   const actualizar = () => {
     leer();
@@ -873,6 +1048,7 @@ function pintarFormulario() {
   c.querySelectorAll('#cp-desvio-op button').forEach(b => { b.onclick = () => { CP.desvio = b.dataset.v; actualizar(); }; });
   c.querySelectorAll('#cp-agua button').forEach(b => { b.onclick = () => { CP.agua = b.dataset.v === 'si'; actualizar(); }; });
   ['#cp-fecha', '#cp-unidad', '#cp-motivo', '#cp-motivo-otro', '#cp-cabezas', '#cp-obs'].forEach(s => { $(s).onchange = actualizar; });
+  for (const [, id] of MEDICIONES_CP) if ($(id)) $(id).onchange = actualizar;
   $('#cp-mic').onclick = () => dictar($('#cp-obs'), $('#cp-mic'));
   $('#cp-cancelar').onclick = cerrarCambio;
   $('#cp-seguir').onclick = () => { actualizar(); const e = validar(); if (e) mostrarError(e); else pintarResumen(); };
@@ -888,6 +1064,8 @@ function validar() {
   if (M.actual && CP.fecha < M.actual.Fecha_entrada) return `La fecha es anterior a la entrada al potrero actual (${fmt(M.actual.Fecha_entrada)}).`;
   if (!CP.unidad) return 'Elegí a qué potrero entran.';
   if (!(Number(CP.cabezas) > 0)) return 'Falta la cantidad de cabezas.';
+  const medicion = MEDICIONES_CP.map(([k, , col]) => problemaCampo(col, CP[k])).find(Boolean);
+  if (medicion) return medicion;
   if (M.plan && !segunPlan()) {
     if (!CP.desvio) return 'Indicá si el desvío del plan es por fuerza mayor o por decisión de manejo.';
     if (CP.motivo === 'otro' && !CP.motivoOtro.trim()) return 'Escribí el motivo del desvío.';
@@ -911,6 +1089,12 @@ function pintarResumen() {
   const desvio = M.plan ? (segunPlan() ? 'Según plan' : CP.desvio) : '';
   let extra = '';
   if (desvio && desvio !== 'Según plan') extra += `<p class="nota desvio">Desvío del plan: ${esc(desvio)}${textoMotivo() ? ' — ' + esc(textoMotivo()) : ''}</p>`;
+  const nuevoUso = { Unidad_Manejo: CP.unidad, Fecha_entrada: CP.fecha, Fecha_salida: '', Cabezas: CP.cabezas, Forraje_entrada_kgMS_ha: CP.forEnt };
+  const k = cuentasDe(M, nuevoUso);
+  if (k.evHa !== null) extra += `<p class="nota">Carga en ${esc(nuevo)}: <b>${numero(k.evHa, 1)} EV/ha</b> (${numero(k.ev, 1)} EV)${k.alcanza === null ? '' : ` · el forraje alcanza para ${numero(k.alcanza, 1)} días`}</p>`;
+  const medidas = [M.actual && CP.altSal !== '' && `altura al salir ${numero(CP.altSal, 1)} cm`, M.actual && CP.remSal !== '' && `remanente ${numero(CP.remSal)} kg MS/ha`,
+    CP.altEnt !== '' && `altura al entrar ${numero(CP.altEnt, 1)} cm`, CP.forEnt !== '' && `forraje al entrar ${numero(CP.forEnt)} kg MS/ha`].filter(Boolean);
+  if (medidas.length) extra += `<p class="nota">Mediciones: ${medidas.join(' · ')}</p>`;
   if (CP.obs.trim()) extra += `<p class="nota">Observaciones: ${esc(CP.obs.trim())}</p>`;
 
   $('#cp-cuerpo').innerHTML = `
@@ -941,6 +1125,7 @@ function guardarCambio(desvio) {
     cerrar_evento: M.actual ? M.actual.ID : null,
     entrada_cerrado: M.actual ? M.actual.Fecha_entrada : null,
     paso_plan: M.pasoActual ? M.pasoActual.ID : null,
+    al_salir: M.actual ? { Altura_salida_cm: CP.altSal, Remanente_kgMS_ha: CP.remSal } : {},
     nuevo_evento: {
       ID: nuevoId(),
       Unidad_Manejo: CP.unidad,
@@ -949,6 +1134,8 @@ function guardarCambio(desvio) {
       Cabezas: Number(CP.cabezas),
       Peso_prom_kg: vacio(M.rodeo.Peso_prom_kg) ? '' : Number(M.rodeo.Peso_prom_kg),
       Agua_disponible: CP.agua,
+      Altura_entrada_cm: CP.altEnt,
+      Forraje_entrada_kgMS_ha: CP.forEnt,
       Plan: M.plan ? M.plan.ID : '',
       Observaciones: CP.obs.trim(),
       Desvio_plan: desvio,
@@ -1194,7 +1381,11 @@ function render() {
   const M = modelo(S.snap);
   dibujarLotes(M);
   dibujarTarjeta(M);
-  if (!$('#panel-potreros').hidden && $('#pot-cuerpo [data-vista=plan]')) { const c = $('#pot-cuerpo'), y = c.scrollTop; pintarPlan(); c.scrollTop = y; }
+  // Si está abierto el plan o la ficha de un pastoreo, mostrar lo que llegó de la planilla
+  const c = $('#pot-cuerpo'), vista = !$('#panel-potreros').hidden && c.querySelector('[data-vista]'), y = c.scrollTop;
+  if (vista && vista.dataset.vista === 'plan') pintarPlan();
+  else if (vista && buscarUso(vista.dataset.uso)) pintarUso(vista.dataset.uso);
+  if (vista) c.scrollTop = y;
 }
 
 // ---------- Actualización de la app ----------

@@ -15,6 +15,10 @@ Hoja de Google **Albardon_Produccion**, la misma que AppSheet, así que las dos 
   próximo paso en el plan.
 - **Usos de cada potrero:** al tocar un lote en el mapa se ven sus últimos tres usos y un botón para verlos
   todos, con días, cabezas, descanso previo, mediciones, desvíos y observaciones.
+- **Ficha de cada pastoreo** (tocando un uso): carga en EV y EV/ha, demanda y consumo de forraje, raciones, eficiencia de
+  cosecha, alturas y remanente, con las mismas fórmulas que AppSheet (hoja Requerimientos). Desde ahí se cargan o
+  corrigen alturas, forraje, remanente, cabezas, peso, agua y observaciones. Las alturas y el forraje también se
+  pueden cargar en el cambio de parcela. Las fechas y el potrero de un pastoreo se corrigen en la planilla.
 - **Estado de los potreros** (botón *Potreros* o menú ☰): ocupados y en descanso, del que más descansó al
   que menos, con la próxima entrada según el plan. Los potreros madre (5 y 6, ya subdivididos) no se
   muestran, y los usos de las subdivisiones cuentan desde que existen como tales.
@@ -86,7 +90,7 @@ Cada vez que se cambie la app hay que subir `CONFIG.VERSION` en `js/config.js` *
 celulares no reciben el cambio. Con señal, la app busca versiones nuevas al abrir, al volver a ella y al tocar
 *Sincronizar*; baja la versión completa y se recarga sola cuando no hay ningún panel abierto.
 
-## Prueba de la edición del plan
+## Pruebas contra la planilla falsa
 
 Con `dev\servir.ps1` andando, abrir http://localhost:8123/, cargar `dev/prueba-plan.js` y ejecutar en la consola
-`await probarPlan()`. Corre `Code.gs` sobre una planilla falsa (`dev/planilla-falsa.js`), sin tocar la real.
+`await probarPlan()`; después cargar `dev/prueba-usos.js` y ejecutar `await probarUsos()`. Corren `Code.gs` sobre una planilla falsa (`dev/planilla-falsa.js`), sin tocar la real.

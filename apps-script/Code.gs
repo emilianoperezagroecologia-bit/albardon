@@ -14,9 +14,9 @@
 
 const HOJA_USUARIOS = 'App_Usuarios';
 const HOJA_REGISTRO = 'App_Registro';
-const TABLAS = ['Unidades_Manejo', 'Rodeos', 'Personas', 'Pastoreo_Eventos', 'Pastoreo_Plan', 'Pastoreo_Plan_Detalle'];
+const TABLAS = ['Unidades_Manejo', 'Rodeos', 'Personas', 'Pastoreo_Eventos', 'Pastoreo_Plan', 'Pastoreo_Plan_Detalle', 'Requerimientos'];
 // Lo que este script sabe guardar: la app muestra solo los botones que puede usar
-const ACCIONES = ['cambio_parcela', 'editar_plan'];
+const ACCIONES = ['cambio_parcela', 'editar_plan', 'editar_pastoreo'];
 // Columnas que no viajan al celular
 const COLUMNAS_PRIVADAS = { Personas: ['Email', 'Telefono'] };
 // Id de la planilla económica (hoja de Google). Vacío = la app no muestra datos en Economía.
@@ -223,6 +223,7 @@ function enviar(ops, usuario) {
         try {
           if (op.tipo === 'cambio_parcela') res = cambioParcela(op, usuario);
           else if (op.tipo === 'editar_plan') res = editarPlan(op);
+          else if (op.tipo === 'editar_pastoreo') res = editarPastoreo(op);
           else res = { estado: 'error', mensaje: 'Tipo de cambio desconocido: ' + op.tipo };
         } catch (err) {
           res = { estado: 'error', mensaje: String((err && err.message) || err) };
@@ -270,8 +271,21 @@ function cambioParcela(op, usuario) {
     return { estado: 'error', mensaje: 'La fecha del cambio es anterior a la entrada al potrero actual' };
   }
 
+  // Mediciones cargadas junto con el cambio (opcionales)
+  const alSalir = op.al_salir || {};
+  const alEntrar = { Altura_entrada_cm: nuevo.Altura_entrada_cm, Forraje_entrada_kgMS_ha: nuevo.Forraje_entrada_kgMS_ha };
+  for (const grupo of [alSalir, alEntrar]) {
+    for (const k in grupo) {
+      const problema = grupo[k] === undefined ? '' : revisarCampo(k, grupo[k]);
+      if (problema) return { estado: 'conflicto', mensaje: problema };
+    }
+  }
+
   // 1. Cerrar
-  if (cerrar) escribir(ev, cerrar.fila, 'Fecha_salida', fecha);
+  if (cerrar) {
+    escribir(ev, cerrar.fila, 'Fecha_salida', fecha);
+    for (const k in alSalir) if (alSalir[k] !== '') escribir(ev, cerrar.fila, k, alSalir[k]);
+  }
 
   // 2. Plan
   if (op.paso_plan) {
@@ -295,12 +309,14 @@ function cambioParcela(op, usuario) {
     Fecha_entrada: fecha,
     Cabezas: nuevo.Cabezas,
     Peso_prom_kg: nuevo.Peso_prom_kg,
+    Altura_entrada_cm: nuevo.Altura_entrada_cm,
+    Forraje_entrada_kgMS_ha: nuevo.Forraje_entrada_kgMS_ha,
     Agua_disponible: nuevo.Agua_disponible === true,
     Plan: nuevo.Plan,
     Registrado_por: usuario.ID,
-    Observaciones: nuevo.Observaciones,
+    Observaciones: comoTexto(String(nuevo.Observaciones || '')),
     Desvio_plan: nuevo.Desvio_plan,
-    Motivo_desvio: nuevo.Motivo_desvio,
+    Motivo_desvio: comoTexto(String(nuevo.Motivo_desvio || '')),
   };
   for (const k in valores) {
     if (ev.columnas[k] !== undefined && valores[k] !== undefined && valores[k] !== null) fila[ev.columnas[k]] = valores[k];
@@ -376,6 +392,47 @@ function textoPlano(v, tz) {
 }
 /** Que Sheets no convierta una nota en fórmula, fecha o número. */
 function comoTexto(t) { return /^[=+\-'\d]/.test(t) ? "'" + t : t; }
+
+/** Datos del pastoreo que se pueden cargar desde la app: [mínimo, máximo] para los números. */
+const CAMPOS_PASTOREO = {
+  Altura_entrada_cm: [0, 300], Altura_salida_cm: [0, 300],
+  Forraje_entrada_kgMS_ha: [0, 30000], Remanente_kgMS_ha: [0, 30000],
+  Cabezas: [1, 5000], Peso_prom_kg: [30, 1500],
+  Agua_disponible: 'si/no', Observaciones: 'texto',
+};
+/** Devuelve el problema, o '' si el valor sirve. Vacío siempre sirve: borra el dato. */
+function revisarCampo(campo, v) {
+  const regla = CAMPOS_PASTOREO[campo];
+  if (!regla) return 'Ese dato no se puede cambiar desde la app: ' + campo;
+  if (v === '') return '';
+  if (regla === 'texto') return typeof v === 'string' ? '' : 'Texto no válido en ' + campo;
+  if (regla === 'si/no') return typeof v === 'boolean' ? '' : 'Valor no válido en ' + campo;
+  return typeof v === 'number' && v >= regla[0] && v <= regla[1] ? '' : 'Valor fuera de rango en ' + campo + ': ' + v;
+}
+
+/**
+ * Carga o corrige datos de un pastoreo (alturas, forraje, cabezas…). No toca fechas ni potrero.
+ * op.cambios trae solo lo que se cambió y op.base cómo estaba: si otro lo cambió antes, no se pisa.
+ */
+function editarPastoreo(op) {
+  const ss = SpreadsheetApp.getActive();
+  const tz = ss.getSpreadsheetTimeZone();
+  const no = mensaje => ({ estado: 'conflicto', mensaje: mensaje });
+  const ev = leerHoja(ss.getSheetByName('Pastoreo_Eventos'));
+  const f = ev.filas.find(x => x.obj.ID === op.evento);
+  if (!f) return no('Ese pastoreo ya no está en la planilla.');
+  const cambios = op.cambios || {}, base = op.base || {};
+  for (const k in cambios) {
+    const problema = revisarCampo(k, cambios[k]);
+    if (problema) return no(problema);
+    const hay = textoPlano(f.obj[k], tz);
+    if (hay !== textoPlano(base[k], tz) && hay !== textoPlano(cambios[k], tz)) {
+      return no('Alguien ya había cambiado ese dato en la planilla (' + k + '). Miralo de nuevo.');
+    }
+  }
+  for (const k in cambios) escribir(ev, f.fila, k, typeof cambios[k] === 'string' ? comoTexto(cambios[k].trim()) : cambios[k]);
+  return { estado: 'ok' };
+}
 
 function escribir(tabla, fila, columna, valor) {
   const c = tabla.columnas[columna];

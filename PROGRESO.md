@@ -68,3 +68,6 @@
 - La planilla tenía la zona horaria del Pacífico (App_Registro salía 5 h atrasado). Corregida el 22/12 a São Paulo, GMT-3;
   los dos primeros registros quedaron con la hora vieja. Las fechas de pastoreo no se
   afectaron.
+- v0.7.0: **ficha de cada pastoreo** con carga en EV, demanda y mediciones, y carga de esos datos (acción `editar_pastoreo`,
+  más las mediciones dentro del cambio de parcela). Cuentas verificadas contra AppSheet: Lote 5.2 145,01 EV, 5,55 EV/ha,
+  45% de cosecha. Necesita la versión nueva de `Code.gs`: mientras tanto no aparecen las cuentas ni el botón de carga.
